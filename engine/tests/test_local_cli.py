@@ -43,7 +43,7 @@ def test_index_lists_every_late_series(workstation):
     status, headers, body = get(ws.url)
     assert status == 200 and headers["Cache-Control"] == "no-store"
     assert "Held-out series that reached Game 4 or 5" in body
-    assert "Local · your pack · loopback only" in body
+    assert "Loopback only" in body
     assert "/series/1" in body
 
 

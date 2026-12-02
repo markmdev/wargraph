@@ -96,15 +96,21 @@ def elo_history(games: list[GameData]) -> tuple[dict, dict]:
     return pregame, dict(rating)
 
 
-def features(g: GameData, tables: MacroTables, elo_diff: float) -> tuple[list, list]:
-    prior = tables.prior(g.region, g.patch)
-    bt, bn = tables.team_features(g.draft.blue)
-    rt, rn = tables.team_features(g.draft.red)
+def draft_features(tables: MacroTables, region: str, patch: str, blue: str, red: str, blue_picks: list,
+                   red_picks: list, elo_diff: float) -> tuple[list, list]:
+    prior = tables.prior(region, patch)
+    bt, bn = tables.team_features(blue)
+    rt, rn = tables.team_features(red)
     base = [math.log(prior[0]), math.log(prior[1]), math.log(prior[2]), elo_diff / 400, bt, rt, bn, rn]
-    blue = [tables.champ_effect(c) for c in g.draft.picks(g.draft.blue)]
-    red = [tables.champ_effect(c) for c in g.draft.picks(g.draft.red)]
-    draft = [sum(t for t, _ in blue), sum(t for t, _ in red), sum(n for _, n in blue + red)]
+    blue_fx = [tables.champ_effect(c) for c in blue_picks]
+    red_fx = [tables.champ_effect(c) for c in red_picks]
+    draft = [sum(t for t, _ in blue_fx), sum(t for t, _ in red_fx), sum(n for _, n in blue_fx + red_fx)]
     return base, draft
+
+
+def features(g: GameData, tables: MacroTables, elo_diff: float) -> tuple[list, list]:
+    d = g.draft
+    return draft_features(tables, g.region, g.patch, d.blue, d.red, d.picks(d.blue), d.picks(d.red), elo_diff)
 
 
 def matrix(rows: list[GameData], table_for, elo: dict):
@@ -126,6 +132,15 @@ class FrozenMacro:
     final_elo: dict
     fork_threshold: float
     digest: str
+
+    def elo_diff(self, blue: str, red: str) -> float:
+        return self.final_elo.get(blue, 1500.0) - self.final_elo.get(red, 1500.0)
+
+    def predict(self, region: str, patch: str, blue: str, red: str, blue_picks: list,
+                red_picks: list) -> tuple[np.ndarray, np.ndarray]:
+        base, draft = draft_features(self.tables, region, patch, blue, red, blue_picks, red_picks,
+                                     self.elo_diff(blue, red))
+        return self.baseline.predict(np.array([base]))[0], self.model.predict(np.array([base + draft]))[0]
 
     def fingerprint(self) -> list:
         return [list(self.l2), round(self.fork_threshold, 6), self.digest,
@@ -163,8 +178,7 @@ class MacroScore:
 
 
 def score_macro(frozen: FrozenMacro, games: list[GameData]) -> MacroScore:
-    elo = {g.game_id: frozen.final_elo.get(g.draft.blue, 1500.0) - frozen.final_elo.get(g.draft.red, 1500.0)
-           for g in games}
+    elo = {g.game_id: frozen.elo_diff(g.draft.blue, g.draft.red) for g in games}
     xb, xm, y = matrix(games, lambda g: frozen.tables, elo)
     if not len(games):
         empty = np.zeros((0, 3))

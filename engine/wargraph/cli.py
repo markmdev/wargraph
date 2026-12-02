@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .cards import CardError, scorecard, verified_payload
 from .diagnostic import run
-from .local import start_local
+from .local import PortInUse, start_local
 from .synthetic import build_pack
 
 
@@ -64,6 +64,9 @@ def cmd_local(args) -> int:
         if not args.no_open:
             webbrowser.open(workstation.url)
         workstation.thread.join()
+    except PortInUse as error:
+        print(f"wargraph local: {error}; pass another --port, or --port 0 for a free one", file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
         print("Stopped. Receipts lived in memory only.", file=sys.stderr)
     finally:

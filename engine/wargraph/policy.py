@@ -108,38 +108,49 @@ class Step:
     features: np.ndarray
 
 
+def legal_mask(tables: PickTables, unavailable) -> np.ndarray:
+    legal = np.ones(len(tables.universe), dtype=bool)
+    for champ in unavailable:
+        if champ in tables.ix:
+            legal[tables.ix[champ]] = False
+    return legal
+
+
+def slot_features(tables: PickTables, region: str, patch: str, team: str, lineup: list, mine: list,
+                  theirs: list) -> np.ndarray:
+    u = len(tables.universe)
+    mine = [tables.ix[c] for c in mine if c in tables.ix]
+    theirs = [tables.ix[c] for c in theirs if c in tables.ix]
+    lp = tables.league_patch(region, patch)
+    tp = tables.team_patch(team, region, patch)
+    if len(lineup) == 5:
+        pools = np.array([tables.player_pool(pid, region, patch) for pid in lineup])
+        need = np.ones(5)
+        for d in mine:
+            share = pools[:, d] / pools[:, d].sum()
+            need *= 1.0 - share
+        roster = np.log(need @ pools + 1e-9)
+    else:
+        roster = np.log(tp)
+    pair_min = tables.pmi[:, mine].min(axis=1) if mine else np.zeros(u)
+    pair_mean = tables.pmi[:, mine].mean(axis=1) if mine else np.zeros(u)
+    counter = tables.cross_pmi[:, theirs].mean(axis=1) if theirs else np.zeros(u)
+    return np.stack([np.log(lp), np.log(tp), roster, pair_min, pair_mean, counter], axis=1)
+
+
 def pick_steps(game: GameData, tables: PickTables) -> list[Step]:
     draft = game.draft
-    u = len(tables.universe)
     steps = []
     for k, step in enumerate(draft.steps):
         if step.kind != "pick":
             continue
         before = draft.steps[:k]
-        legal = np.ones(u, dtype=bool)
-        for champ in set(game.locked_before) | {s.champion for s in before}:
-            if champ in tables.ix:
-                legal[tables.ix[champ]] = False
+        legal = legal_mask(tables, set(game.locked_before) | {s.champion for s in before})
         team = step.team
         other = draft.red if team == draft.blue else draft.blue
-        mine = [tables.ix[s.champion] for s in before if s.kind == "pick" and s.team == team and s.champion in tables.ix]
-        theirs = [tables.ix[s.champion] for s in before if s.kind == "pick" and s.team == other and s.champion in tables.ix]
-        lp = tables.league_patch(game.region, game.patch)
-        tp = tables.team_patch(team, game.region, game.patch)
-        lineup = game.lineup.get(team) or []
-        if len(lineup) == 5:
-            pools = np.array([tables.player_pool(pid, game.region, game.patch) for pid in lineup])
-            need = np.ones(5)
-            for d in mine:
-                share = pools[:, d] / pools[:, d].sum()
-                need *= 1.0 - share
-            roster = np.log(need @ pools + 1e-9)
-        else:
-            roster = np.log(tp)
-        pair_min = tables.pmi[:, mine].min(axis=1) if mine else np.zeros(u)
-        pair_mean = tables.pmi[:, mine].mean(axis=1) if mine else np.zeros(u)
-        counter = tables.cross_pmi[:, theirs].mean(axis=1) if theirs else np.zeros(u)
-        features = np.stack([np.log(lp), np.log(tp), roster, pair_min, pair_mean, counter], axis=1)
+        mine = [s.champion for s in before if s.kind == "pick" and s.team == team]
+        theirs = [s.champion for s in before if s.kind == "pick" and s.team == other]
+        features = slot_features(tables, game.region, game.patch, team, game.lineup.get(team) or [], mine, theirs)
         chosen = tables.ix.get(step.champion)
         steps.append(Step(game.series_id, game.game_id, game.number, k, team, legal, chosen, features))
     return steps
@@ -211,6 +222,11 @@ class FrozenPolicy:
     model: ConditionalLogit
     l2: float
     fit_digest: str
+
+    def probabilities(self, features: np.ndarray, legal: np.ndarray) -> np.ndarray:
+        scores = np.where(legal, self.model.scores(features), -np.inf)
+        weights = np.exp(scores - scores.max())
+        return weights / weights.sum()
 
     def fingerprint(self) -> list:
         return [self.params.k_lp, self.params.k_team, self.params.k_team_patch, self.l2,
