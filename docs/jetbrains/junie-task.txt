@@ -1,0 +1,28 @@
+Carry a finished sparring draft into the next Fearless game, and let the coach export a brief of it.
+
+Today `wargraph local` lets a coach spar a held-out Game 3+ draft against the frozen opponent policy (engine/wargraph/spar.py, engine/wargraph/local.py). When all 10 picks are done the board shows First Dragon odds and stops. In a real Bo5 the coach's next question is: "if we draft this, what is left for the next game?"
+
+1. Carry into the next game
+- On a complete board for Game 3 or Game 4, show a "Carry into Game N+1" button. It is a POST form to /spar/<series>/<game>/carry carrying the 10 sparred picks.
+- The server re-checks the draft. A complete, legal draft answers 303 See Other to a GET board for Game N+1. An incomplete draft, an unknown champion, or a champion that is already in the Fearless vault, banned or picked twice answers 422 with a short reason page, never a traceback. POST anywhere else stays refused.
+- The carried Game N+1 board: same two teams, sides and pick order as the sparred game, region and patch of the sparred game. Its Fearless vault is the sparred game's vault plus the 10 sparred picks (20 -> 30 for Game 4, 30 -> 40 for Game 5), each shown under "Game N" with the team that sparred it. It has no fixed bans: the sparred game's bans are free again. There is no recorded game behind it, so drop the "Recorded game took" line.
+- The frozen conditional-logit policy ranks only the narrowed legal pool: never a carried, vaulted or already-picked champion. Picking a carried champion through the URL is refused like any vault pick today.
+- A carried Game 4 board, once complete, can carry again into Game 5. Game 5 has no carry button. Keep the whole state in the URL like the existing boards.
+
+2. Export local sparring brief
+- On a complete board (recorded or carried) add "Export brief". GET returns a standalone HTML file (inline CSS, no external links or scripts) with Content-Disposition: attachment, a filename like wargraph-sparring-brief-s1-g3.html, Content-Type text/html and Cache-Control: no-store.
+- It summarises: teams and game, the 10 sparred picks in order with the policy's probability and rank for each, the policy's top 5 at every pick, First Dragon odds, the Fearless locks carried into the next game, and the pack provenance label exactly as pack_label() returns it ("Synthetic pack — invented series" or "Local pack").
+- It never contains a filesystem path, the pack location, or anything not already on the board.
+
+3. Keep the existing rules
+- Every route, including POST and the export, keeps the loopback client and Host checks and Cache-Control: no-store.
+- Reuse the existing CSS classes and the data-* attributes the tests read (data-vault, data-ban, data-picked, data-on-clock, data-policy-pick, data-take, data-refused).
+
+4. Tests first
+Write engine/tests/test_local_sparring_carry.py first, run it and watch it fail, then implement. Synthetic pack only (the synthetic_pack fixture in conftest.py). Cover:
+(a) after carrying a complete Game 3 spar, none of its 10 picks is legal or in the policy ranking at any pick of Game 4, and the vault grows by exactly 10;
+(b) the Game 3 bans are legal again in Game 4;
+(c) POSTing a draft with a Fearless-vault champion to the carry route returns 422 (and an incomplete draft too), and a carried champion picked on the Game 4 board is refused;
+(d) the exported brief has no filesystem path (no "/Users/", "/tmp", "/private", the pack root), is an attachment, keeps Cache-Control: no-store, and carries the synthetic provenance label.
+
+Run `uv run --offline pytest -q` in engine/ until everything is green. Follow .junie/guidelines.md. Don't commit.
