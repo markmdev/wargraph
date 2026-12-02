@@ -1,15 +1,19 @@
 # WARGRAPH
 
-A Fearless draft war room for League of Legends coaches. Compare two legal lines mid-series, watch the opponent respond and the future pools change, then print a series prep dossier.
+A Fearless draft war room for League of Legends coaches. Compare two legal lines mid-series, watch the opponent respond and the future pools change, lock a Game 3 line and see Game 4 inherit it, then print a series prep dossier.
+
+**Live:** https://wargraph.markmorgan-dev.workers.dev
+
+![War room on the invented demo series: Game 3, Branch B selected](docs/warroom-synthetic.png)
 
 ## Surfaces
 
 | Surface | Data | Access |
 | --- | --- | --- |
 | `/` War room | Interactive synthetic implementation: invented teams, champions and separately fitted parameters. Shares the Fearless legality rules and prep workflow with the engine. Always labelled "Simulated series". | Public |
-| `/results` Backtest | The offline pipeline run on the invented synthetic pack, plus method and how to reproduce it. | Public |
+| `/results` Backtest | A self-test of the offline pipeline on an invented 600-series pack (invented leagues, dates and split sizes), plus method and copyable reproduction commands. | Public |
 | `/verified` Judge receipts | Scorecard and six release-floor cards from one offline run on the licensed starter pack, served from Cloudflare KV. | Judges only |
-| `wargraph local` | Late-series receipts from your own licensed pack, held in memory on your machine. | Loopback only |
+| `wargraph local` | Fearless draft sparring against the frozen offline models, plus late-series receipts, on your own pack or the invented one. Held in memory. | Loopback only |
 
 No licensed match data, licensed results, Riot art or trademarks ship in this repo or on any public page.
 
@@ -37,7 +41,9 @@ uv --directory engine run --offline wargraph synthetic --out ../out/synthetic-pa
 uv --directory engine run --offline wargraph local --pack ../out/synthetic-pack
 ```
 
-Point `--pack` at your own starter pack root (the folder holding `lol/` and `meta/`) to see real late-series receipts. The server binds `127.0.0.1`, accepts only its exact loopback host and port, sends `no-store`, and keeps receipts in memory. Ctrl-C or SIGTERM stops it cleanly.
+`/spar` opens a held-out Game 3+ draft with its Fearless vault and recorded bans fixed. The frozen conditional-logit policy ranks every pick, the Fearless referee refuses illegal ones, and a finished draft gets the First Dragon model's odds. Pages say "Synthetic pack — invented series" or "Local pack".
+
+Point `--pack` at your own starter pack root (the folder holding `lol/` and `meta/`) to spar on real teams and champions. The server binds `127.0.0.1`, accepts only its exact loopback host and port, sends `no-store`, and keeps receipts in memory. Ctrl-C or SIGTERM stops it cleanly.
 
 ## Scorecards
 
