@@ -15,7 +15,7 @@ from .games import CLASSES
 from .index import SYNTHETIC_MARKER, read_csv
 from .policy import top_k
 from .release import floor_checks
-from .spar import BadDraft, Board, Refusal, Slot, SparGame, Sparring, Taken
+from .spar import BadDraft, Board, Refusal, SparGame, Sparring
 
 LOOPBACK = "127.0.0.1"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost")
@@ -249,24 +249,13 @@ class Bench:
         return self.names.get(tid, tid)
 
 
-def spar_href(spar: SparGame, picks: list[str]) -> str:
-    base = f"/spar/{spar.series}/{spar.game.number}"
-    params = []
-    if spar.carried:
-        params.append("carried=" + ",".join(quote(c, safe="") for c in spar.carried))
-    if picks:
-        params.append("picks=" + ",".join(quote(c, safe="") for c in picks))
-    return base + ("?" + "&".join(params) if params else "")
+def champion_list(champions) -> str:
+    return ",".join(quote(c, safe="") for c in champions)
 
 
-def brief_href(spar: SparGame, picks: list[str]) -> str:
-    base = f"/spar/{spar.series}/{spar.game.number}/brief"
-    params = []
-    if spar.carried:
-        params.append("carried=" + ",".join(quote(c, safe="") for c in spar.carried))
-    if picks:
-        params.append("picks=" + ",".join(quote(c, safe="") for c in picks))
-    return base + ("?" + "&".join(params) if params else "")
+def spar_href(spar: SparGame, picks: list[str], view: str = "") -> str:
+    params = [f"{name}={champion_list(value)}" for name, value in (("carried", spar.carried), ("picks", picks)) if value]
+    return f"/spar/{spar.series}/{spar.game.number}{view}" + ("?" + "&".join(params) if params else "")
 
 
 def bar(p: float, tone: str = "") -> str:
@@ -361,18 +350,12 @@ def clock_panel(bench: Bench, board: Board) -> str:
 
 
 def carry_panel(spar: SparGame, picks: list[str]) -> str:
-    if spar.game.number not in (3, 4):
+    if spar.next_game is None:
         return ""
-    carried_val = ",".join(spar.carried) if spar.carried else ""
-    carried_input = f"<input type=hidden name=carried value='{esc(carried_val)}'>" if carried_val else ""
-    carried_query = f"?carried={quote(carried_val, safe=',')}" if carried_val else ""
-    next_game = spar.game.number + 1
-    action = f"/spar/{spar.series}/{spar.game.number}/carry{carried_query}"
-    return f"""<form method=POST action="{esc(action)}">
+    return f"""<form method=post action="{esc(spar_href(spar, [], '/carry'))}">
 <input type=hidden name=picks value="{esc(','.join(picks))}">
-{carried_input}
-<button type=submit class=cta><b>Carry into Game {next_game} →</b>
-<span class=sub>Carry this 10-champion draft into the Fearless vault for Game {next_game} with free bans.</span></button>
+<button type=submit class=cta><b>Carry into Game {spar.next_game} →</b>
+<span class=sub>Lock these 10 champions into the Fearless vault and draft Game {spar.next_game}. This game's bans come back.</span></button>
 </form>"""
 
 
@@ -398,7 +381,7 @@ def dragon_panel(bench: Bench, board: Board) -> str:
 def controls(spar: SparGame, picks: list[str], complete: bool = False) -> str:
     if not picks:
         return ""
-    export = f"<a href='{esc(brief_href(spar, picks))}'>Export brief</a>" if complete else ""
+    export = f"<a href='{esc(spar_href(spar, picks, '/brief'))}' download>Export brief</a>" if complete else ""
     return (f"<div class=controls>{export}<a href='{esc(spar_href(spar, picks[:-1]))}'>Undo last pick</a>"
             f"<a href='{esc(spar_href(spar, []))}'>Start over</a></div>")
 
@@ -427,7 +410,8 @@ def board_page(bench: Bench, board: Board) -> str:
     middle = clock_panel(bench, board) if board.clock is not None else dragon_panel(bench, board)
     ban_sub = ("the recorded game's ten bans are fixed and off the table for every pick, along with the "
                f"{len(spar.vault)}-champion Fearless vault." if spar.bans
-               else f"no fixed bans, with the {len(spar.vault)}-champion Fearless vault.")
+               else f"carried from your Game {g.number - 1} spar. No fixed bans, so last game's bans are back in the pool; "
+               f"{len(spar.vault)} champions are in the Fearless vault.")
     return f"""<p class=sub><a href="/spar">← All sparring games</a></p>
 <h1><span class=blue>{esc(bench.team(d.blue))}</span> vs <span class=red>{esc(bench.team(d.red))}</span> · Game {g.number}</h1>
 <p class=sub>{esc(g.entry.event)} · patch {esc(g.patch)} · {ban_sub}</p>
@@ -436,197 +420,126 @@ def board_page(bench: Bench, board: Board) -> str:
 
 
 def brief_page(bench: Bench, board: Board) -> str:
+    sparring = bench.sparring
     spar = board.spar
     g = spar.game
     d = g.draft
-    blue_name = bench.team(d.blue)
-    red_name = bench.team(d.red)
-    picks_rows = []
-    taken_so_far = []
-    for slot, champion in zip(spar.slots, board.picks):
-        p, legal = bench.sparring.policy_view(spar, slot, taken_so_far)
-        ranked = top_k(p, legal, 5)
-        top5_list = ", ".join(f"{display(bench.sparring.universe[i])} ({pct(p[i])})" for i in ranked)
-        chosen_ix = bench.sparring.tables.ix[champion]
-        chosen_p = float(p[chosen_ix])
-        chosen_rank = int((p > chosen_p).sum()) + 1
-        team_name = bench.team(slot.team)
-        picks_rows.append(f"""<tr>
-<td class=mono>P{slot.number}</td>
-<td class={slot.side}>{esc(team_name)} ({slot.side})</td>
-<td><b>{esc(display(champion))}</b></td>
-<td class=mono>{pct(chosen_p)}</td>
-<td class=mono>#{chosen_rank}</td>
-<td>{esc(top5_list)}</td>
-</tr>""")
-        taken_so_far.append(Taken(slot, champion, chosen_p, chosen_rank))
-
+    blue, red = bench.team(d.blue), bench.team(d.red)
+    rows = []
+    for k, t in enumerate(board.taken):
+        p, legal = sparring.policy_view(spar, t.slot, board.taken[:k])
+        top = ", ".join(f"{display(sparring.universe[i])} ({pct(p[i])})" for i in top_k(p, legal, 5))
+        rows.append(f"<tr><td class=mono>P{t.slot.number}</td><td class={t.slot.side}>{esc(bench.team(t.slot.team))}</td>"
+                    f"<td><b>{esc(display(t.champion))}</b></td><td class=mono>{pct(t.probability)}</td>"
+                    f"<td class=mono>#{t.rank}</td><td>{esc(top)}</td></tr>")
     fd = board.first_dragon
-    def fd_row(label: str, key: str) -> str:
-        return f"<tr><td>{label}</td>" + "".join(
-            f"<td class=mono>{pct(fd[key][c])}</td>" for c in CLASSES) + "</tr>"
-    dragon_table = f"""<table>
-<tr><th>First Dragon by 14:00</th><th class=blue>Blue takes it</th><th class=red>Red takes it</th><th>Neither</th></tr>
-{fd_row("Draft model", "model")}
-{fd_row("Before the draft", "baseline")}
-</table>"""
-
-    locks_next = dict(spar.vault)
-    for t in board.taken:
-        locks_next[t.champion] = (g.number, t.slot.team)
+    dragon = "".join(f"<tr><td>{label}</td>" + "".join(f"<td class=mono>{pct(fd[key][c])}</td>" for c in CLASSES) + "</tr>"
+                     for label, key in (("Draft model", "model"), ("Before the draft", "baseline")))
+    if spar.next_game is None:
+        locks, heading = spar.vault, f"Fearless vault for Game {g.number} · the series ends here"
+    else:
+        locks = dict(spar.vault) | {t.champion: (g.number, t.slot.team) for t in board.taken}
+        heading = f"Fearless locks carried into Game {spar.next_game}"
     groups = defaultdict(list)
-    for champ, (number, team) in locks_next.items():
+    for champ, (number, team) in locks.items():
         groups[(number, team)].append(champ)
-    vault_rows = "".join(
+    vault = "".join(
         f"<div class=vault-row><span class='sub mono'>Game {number}</span> · {esc(bench.team(team))} "
         + "".join(f"<span class='chip {'blue' if team == d.blue else 'red'}'>{esc(display(c))}</span>"
                   for c in sorted(champs, key=display)) + "</div>"
         for (number, team), champs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] != d.blue)))
-
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sparring Brief · {esc(blue_name)} vs {esc(red_name)} · Game {g.number}</title>
-<style>{CSS}</style></head><body>
-<header><span class="brand">WARGRAPH SPARRING BRIEF</span>
-<span class="pack">{esc(bench.label)}</span><span class="badge">Loopback only</span></header>
-<main>
-<h1><span class=blue>{esc(blue_name)}</span> vs <span class=red>{esc(red_name)}</span> · Game {g.number}</h1>
-<p class=sub>{esc(g.entry.event)} · patch {esc(g.patch)} · region {esc(g.region)}</p>
-
-<h2>Sparred draft picks & policy ranking</h2>
-<table>
-<tr><th>Step</th><th>Team</th><th>Pick</th><th>Probability</th><th>Rank</th><th>Frozen policy top 5</th></tr>
-{''.join(picks_rows)}
-</table>
-
-<h2>First Dragon odds</h2>
-{dragon_table}
-
-<h2>Fearless locks carried into Game {g.number + 1} ({len(locks_next)} champions)</h2>
-<section class=card>{vault_rows}</section>
+<title>Sparring brief · {esc(blue)} vs {esc(red)} · Game {g.number}</title><style>{CSS}</style></head><body>
+<header><span class="brand">WARGRAPH</span><span class=sub>Sparring brief</span><span class="pack">{esc(bench.label)}</span></header>
+<main><h1><span class=blue>{esc(blue)}</span> vs <span class=red>{esc(red)}</span> · Game {g.number}</h1>
+<p class=sub>{esc(g.entry.event)} · patch {esc(g.patch)} · {len(spar.vault)} champions in the Fearless vault before the draft</p>
+<h2>Sparred draft and frozen policy</h2>
+<table><tr><th>Pick</th><th>Team</th><th>Champion</th><th>Policy</th><th>Rank</th><th>Policy top 5 at this pick</th></tr>{''.join(rows)}</table>
+<h2>First Dragon by 14:00</h2>
+<table><tr><th></th><th class=blue>Blue takes it</th><th class=red>Red takes it</th><th>Neither</th></tr>{dragon}</table>
+<h2>{heading} · {len(locks)} champions</h2><section class=card>{vault}</section>
 </main></body></html>"""
 
 
-def parse_picks(query: str) -> list[str]:
-    raw = parse_qs(query, keep_blank_values=True).get("picks", [""])[-1]
+def parse_list(values: dict, name: str) -> list[str]:
+    raw = values.get(name, [""])[-1]
     return [c.strip().lower() for c in raw.split(",") if c.strip()]
 
 
-def parse_carried(query: str) -> list[str]:
-    raw = parse_qs(query, keep_blank_values=True).get("carried", [""])[-1]
-    return [c.strip().lower() for c in raw.split(",") if c.strip()]
-
-
-NOT_FOUND = (404, "Not found", "<h1>Not found</h1>", {})
+NOT_FOUND = (404, "Not found", "<h1>Not found</h1>")
 SERIES_PATH = re.compile(r"/series/([0-9]+)")
-SPAR_PATH = re.compile(r"/spar/([0-9]+)/([0-9]+)")
-CARRY_PATH = re.compile(r"/spar/([0-9]+)/([0-9]+)/carry")
-BRIEF_PATH = re.compile(r"/spar/([0-9]+)/([0-9]+)/brief")
+SPAR_PATH = re.compile(r"/spar/([0-9]+)/([0-9]+)(/brief|/carry)?")
+MAX_FORM_BYTES = 4096
+
+Reply = tuple[int, dict, bytes]
 
 
-def route_get(bench: Bench, target: str) -> tuple[int, str, str, dict]:
-    parts = urlsplit(target)
-    path = parts.path
+def html_reply(bench: Bench, status: int, title: str, body: str, headers: dict | None = None) -> Reply:
+    return status, headers or {}, page(title, body, bench.label)
+
+
+def located_board(bench: Bench, match: re.Match, values: dict) -> Board | None:
+    spar = bench.sparring.resolve(int(match.group(1)), int(match.group(2)), parse_list(values, "carried"))
+    return spar and bench.sparring.board(spar, parse_list(values, "picks"))
+
+
+def route_page(bench: Bench, path: str) -> tuple[int, str, str]:
     receipts = bench.receipts
     if path == "/":
-        return 200, "Late series", index_page(receipts), {}
+        return 200, "Late series", index_page(receipts)
     if path == "/fork":
-        return 200, "Coach fork", fork_page(receipts), {}
+        return 200, "Coach fork", fork_page(receipts)
     if path == "/spar":
-        return 200, "Spar", spar_index(bench), {}
+        return 200, "Spar", spar_index(bench)
     series = SERIES_PATH.fullmatch(path)
     if series:
         n = int(series.group(1))
-        return ((200, f"Series {n}", series_page(receipts, n), {})
-                if 1 <= n <= len(receipts["series"]) else (404, "Not found", "<h1>Not found</h1>", {}))
-    brief_match = BRIEF_PATH.fullmatch(path)
-    if brief_match:
-        if not bench.sparring:
-            return 404, "Not found", "<h1>Not found</h1>", {}
-        s_num, g_num = int(brief_match.group(1)), int(brief_match.group(2))
-        carried = parse_carried(parts.query)
-        try:
-            spar = bench.sparring.resolve(s_num, g_num, carried)
-        except BadDraft as error:
-            return 400, "Bad draft", f"<h1>{esc(error)}</h1>", {}
-        if not spar:
-            return 404, "Not found", "<h1>Not found</h1>", {}
-        picks = parse_picks(parts.query)
-        if len(picks) != 10:
-            return 400, "Bad draft", f"<h1>Draft incomplete ({len(picks)} of 10 picks)</h1>", {}
-        try:
-            board = bench.sparring.board(spar, picks)
-        except BadDraft as error:
-            return 400, "Bad draft", f"<h1>{esc(error)}</h1>", {}
-        if board.refusal:
-            return 409, "Refused", f"<h1>Refused: {refusal_text(bench, board.refusal)}</h1>", {}
-        filename = f"wargraph-sparring-brief-s{spar.series}-g{spar.game.number}.html"
-        return 200, f"Sparring brief · Game {spar.game.number}", brief_page(bench, board), {
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        }
-    spar_match = SPAR_PATH.fullmatch(path)
-    if not spar_match or not bench.sparring:
-        return 404, "Not found", "<h1>Not found</h1>", {}
-    s_num, g_num = int(spar_match.group(1)), int(spar_match.group(2))
-    carried = parse_carried(parts.query)
-    try:
-        spar = bench.sparring.resolve(s_num, g_num, carried)
-    except BadDraft as error:
-        return 400, "Bad draft", f"<h1>{esc(error)}</h1>", {}
-    if not spar:
-        return 404, "Not found", "<h1>Not found</h1>", {}
-    try:
-        board = bench.sparring.board(spar, parse_picks(parts.query))
-    except BadDraft as error:
-        return 400, "Bad draft", f"<h1>{esc(error)}</h1><p><a href='{esc(spar_href(spar, []))}'>Back to the board</a></p>", {}
-    title = f"Spar · Game {spar.game.number}"
-    return (409 if board.refusal else 200), title, board_page(bench, board), {}
+        return (200, f"Series {n}", series_page(receipts, n)) if 1 <= n <= len(receipts["series"]) else NOT_FOUND
+    return NOT_FOUND
 
 
-def route_post(bench: Bench, target: str, body_bytes: bytes) -> tuple[int, dict, str]:
+def route_get(bench: Bench, target: str) -> Reply:
     parts = urlsplit(target)
-    carry_match = CARRY_PATH.fullmatch(parts.path)
-    if not carry_match:
-        return 501, {}, "<h1>Not implemented</h1>"
-    if not bench.sparring:
-        return 404, {}, "<h1>Not found</h1>"
-    s_num, g_num = int(carry_match.group(1)), int(carry_match.group(2))
-    if g_num not in (3, 4):
-        return 422, {}, "<h1>Only Game 3 and Game 4 drafts can be carried</h1>"
-    form = parse_qs(body_bytes.decode(errors="replace"), keep_blank_values=True)
-    picks_raw = form.get("picks", [""])[-1]
-    picks = [c.strip().lower() for c in picks_raw.split(",") if c.strip()]
-    carried_raw = form.get("carried", [""])[-1]
-    carried = [c.strip().lower() for c in carried_raw.split(",") if c.strip()]
-    if not carried:
-        carried = parse_carried(parts.query)
+    spar_match = SPAR_PATH.fullmatch(parts.path)
+    if not (bench.sparring and spar_match) or spar_match.group(3) == "/carry":
+        return html_reply(bench, *route_page(bench, parts.path))
     try:
-        spar = bench.sparring.resolve(s_num, g_num, carried)
+        board = located_board(bench, spar_match, parse_qs(parts.query, keep_blank_values=True))
     except BadDraft as error:
-        return 422, {}, f"<h1>{esc(error)}</h1>"
-    if not spar:
-        return 404, {}, "<h1>Not found</h1>"
-    if len(picks) != 10:
-        return 422, {}, f"<h1>Incomplete draft: {len(picks)} of 10 picks</h1>"
-    unknown = [c for c in picks if c not in bench.sparring.tables.ix]
-    if unknown:
-        return 422, {}, f"<h1>Unknown champion key: {esc(unknown[0])}</h1>"
-    try:
-        board = bench.sparring.board(spar, picks)
-    except BadDraft as error:
-        return 422, {}, f"<h1>{esc(error)}</h1>"
+        return html_reply(bench, 400, "Bad draft", f"<h1>{esc(error)}</h1><p><a href='/spar'>All sparring games</a></p>")
+    if board is None:
+        return html_reply(bench, *NOT_FOUND)
+    spar = board.spar
+    title = f"Spar · Game {spar.game.number}"
+    if spar_match.group(3) != "/brief":
+        return html_reply(bench, 409 if board.refusal else 200, title, board_page(bench, board))
     if board.refusal is not None:
-        return 422, {}, f"<h1>Refused: {refusal_text(bench, board.refusal)}</h1>"
-    if len(board.taken) != 10:
-        return 422, {}, "<h1>Incomplete draft</h1>"
-    next_game = g_num + 1
-    carried_next = (spar.carried or ()) + tuple(board.picks)
-    loc = f"/spar/{spar.series}/{next_game}?carried=" + ",".join(quote(c, safe="") for c in carried_next)
-    return 303, {"Location": loc}, ""
+        return html_reply(bench, 409, "Refused", f"<h1>Refused.</h1><p>{refusal_text(bench, board.refusal)}</p>")
+    if board.clock is not None:
+        return html_reply(bench, 400, "Bad draft", "<h1>Finish all 10 picks before exporting a brief</h1>")
+    name = f"wargraph-sparring-brief-s{spar.series}-g{spar.game.number}.html"
+    return 200, {"Content-Disposition": f'attachment; filename="{name}"'}, brief_page(bench, board).encode()
 
 
-def route(bench: Bench, target: str) -> tuple[int, str, str]:
-    status, title, body, _ = route_get(bench, target)
-    return status, title, body
+def route_post(bench: Bench, target: str, form: str) -> Reply:
+    parts = urlsplit(target)
+    spar_match = SPAR_PATH.fullmatch(parts.path)
+    if not (bench.sparring and spar_match and spar_match.group(3) == "/carry"):
+        return html_reply(bench, 501, "Not supported", "<h1>Only a finished spar can be posted, to carry it</h1>")
+    try:
+        values = parse_qs(parts.query, keep_blank_values=True) | {"picks": parse_qs(form).get("picks", [""])}
+        board = located_board(bench, spar_match, values)
+    except BadDraft as error:
+        return html_reply(bench, 422, "Can't carry", f"<h1>{esc(error)}</h1>")
+    if board is None:
+        return html_reply(bench, *NOT_FOUND)
+    if board.refusal is not None:
+        return html_reply(bench, 422, "Can't carry", f"<h1>Can't carry this draft.</h1><p>{refusal_text(bench, board.refusal)}</p>")
+    if board.clock is not None:
+        return html_reply(bench, 422, "Can't carry", f"<h1>Only a finished draft carries: {len(board.taken)} of 10 picks made</h1>")
+    if board.spar.next_game is None:
+        return html_reply(bench, 422, "Can't carry", "<h1>Game 5 ends the series, so there is no next game</h1>")
+    return 303, {"Location": spar_href(bench.sparring.carry(board), [])}, b""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -635,43 +548,38 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
-    def send(self, status: int, body: bytes, headers: dict | None = None):
+    def send(self, status: int, headers: dict, body: bytes):
         self.send_response(status)
-        if not headers or "Content-Type" not in headers:
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        if headers:
-            for k, v in headers.items():
-                self.send_header(k, v)
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def check_access(self) -> bool:
+    def loopback(self) -> bool:
         port = self.server.server_address[1]
-        if self.client_address[0] != LOOPBACK or self.headers.get("Host") not in {f"{name}:{port}" for name in LOOPBACK_NAMES}:
-            self.send(403, b"Loopback only")
-            return False
-        return True
+        if self.client_address[0] == LOOPBACK and self.headers.get("Host") in {f"{name}:{port}" for name in LOOPBACK_NAMES}:
+            return True
+        self.send(403, {}, b"Loopback only")
+        return False
 
     def do_GET(self):
-        if not self.check_access():
-            return
-        bench = self.server.bench
-        status, title, body, headers = route_get(bench, self.path)
-        if headers and "Content-Disposition" in headers:
-            self.send(status, body.encode() if isinstance(body, str) else body, headers)
-        else:
-            self.send(status, page(title, body, bench.label) if isinstance(body, str) else body, headers)
+        if self.loopback():
+            self.send(*route_get(self.server.bench, self.path))
 
     def do_POST(self):
-        if not self.check_access():
+        if not self.loopback():
             return
         bench = self.server.bench
-        length = int(self.headers.get("Content-Length", 0))
-        body_bytes = self.rfile.read(length) if length > 0 else b""
-        status, headers, body = route_post(bench, self.path, body_bytes)
-        self.send(status, page("Spar carry", body, bench.label) if isinstance(body, str) else body, headers)
+        length = self.headers.get("Content-Length", "0")
+        if not length.isdigit():
+            self.send(*html_reply(bench, 400, "Bad request", "<h1>Content-Length must be a byte count</h1>"))
+        elif int(length) > MAX_FORM_BYTES:
+            self.send(*html_reply(bench, 413, "Too large", "<h1>A carry form is a few hundred bytes</h1>"))
+        else:
+            self.send(*route_post(bench, self.path, self.rfile.read(int(length)).decode("utf-8", errors="replace")))
 
 
 class PortInUse(OSError):

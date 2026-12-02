@@ -122,8 +122,7 @@ def test_carry_game3_to_game4_vault_growth_policy_exclusion_and_free_bans(ws):
 
     g4_all_legal = set(attrs(g4_body, "data-take"))
     assert not (set(g3_picks) & g4_all_legal)
-    assert g3_bans.issubset(g4_all_legal | g4_state["vault"])
-    assert any(b in g4_all_legal for b in g3_bans)
+    assert g3_bans <= g4_all_legal
 
     g4_target = location
     for step in range(10):
@@ -232,3 +231,52 @@ def test_export_brief_attachment_headers_content_and_privacy(ws, synthetic_pack)
 
     assert "<script" not in body
     assert not re.search(r"""<link [^>]*rel=["']stylesheet["']""", body)
+
+
+def carried_game4(station):
+    g3_target = spar_game3_board(station)
+    _, _, g3_initial = get(station, g3_target)
+    _, g3_done = walk_to_completion(station, g3_target)
+    picks = board_state(g3_done)["picked"]
+    action = html.unescape(re.search(r"""action=["']([^"']+/carry[^"']*)["']""", g3_done).group(1))
+    status, headers, _ = post(station, action, urllib.parse.urlencode({"picks": ",".join(picks)}))
+    assert status == 303
+    return g3_target, board_state(g3_initial), picks, action, headers["Location"]
+
+
+def test_a_carried_link_must_replay_a_legal_game_3_draft(ws):
+    _, g3_state, picks, _, location = carried_game4(ws)
+    base = location.split("?")[0]
+    banned = sorted(g3_state["bans"])[0]
+    forged = [banned] + picks[1:]
+    status, _, body = get(ws, f"{base}?carried={','.join(urllib.parse.quote(c) for c in forged)}")
+    assert status == 400
+    assert "data-on-clock" not in body and "Traceback" not in body
+
+
+def test_the_game_5_brief_carries_nothing_past_the_series(ws):
+    _, _, _, _, location = carried_game4(ws)
+    target, g4_done = walk_to_completion(ws, location)
+    action = html.unescape(re.search(r"""action=["']([^"']+/carry[^"']*)["']""", g4_done).group(1))
+    g4_picks = board_state(g4_done)["picked"]
+    status, headers, _ = post(ws, action, urllib.parse.urlencode({"picks": ",".join(g4_picks)}))
+    assert status == 303
+    _, g5_done = walk_to_completion(ws, headers["Location"])
+    brief = html.unescape(re.search(r"""href=["']([^"']*/brief[^"']*)["']""", g5_done).group(1))
+    status, _, body = get(ws, brief)
+    assert status == 200
+    assert "Game 6" not in body
+    assert "Game 5" in body
+
+
+def test_carry_post_keeps_the_loopback_guard_and_rejects_bad_bodies(ws):
+    _, _, picks, action, _ = carried_game4(ws)
+    form = urllib.parse.urlencode({"picks": ",".join(picks)})
+    port = ws.server.server_address[1]
+    for host in ("wargraph.example", f"127.0.0.1:{port + 1}"):
+        status, headers, _ = post(ws, action, form, host=host)
+        assert status == 403 and "Location" not in headers, host
+    status, _, body = post(ws, action, form, headers={"Content-Length": "many"})
+    assert status == 400 and "Traceback" not in body
+    status, _, _ = post(ws, action, "", headers={"Content-Length": str(10 ** 9)})
+    assert status == 413

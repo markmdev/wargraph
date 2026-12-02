@@ -11,6 +11,7 @@ from .policy import PickTables, legal_mask, slot_features, top_k
 
 PICKS = 10
 LATE_GAME = 3
+LAST_GAME = 5
 
 
 class BadDraft(ValueError):
@@ -39,6 +40,10 @@ class SparGame:
         if self.carried:
             return [Slot(n, s.team, "blue" if s.team == d.blue else "red", "") for n, s in enumerate(picks, start=1)]
         return [Slot(n, s.team, "blue" if s.team == d.blue else "red", s.champion) for n, s in enumerate(picks, start=1)]
+
+    @property
+    def next_game(self) -> int | None:
+        return self.game.number + 1 if LATE_GAME <= self.game.number < LAST_GAME else None
 
     @property
     def bans(self) -> list:
@@ -143,33 +148,24 @@ class Sparring:
         return self.games.get((series, number))
 
     def resolve(self, series: int, number: int, carried: list[str]) -> SparGame | None:
-        if not carried:
-            return self.find(series, number)
-        if number not in (4, 5):
+        games, rest = divmod(len(carried), PICKS)
+        spar = self.find(series, number - games)
+        if rest or spar is None:
             return None
-        if len(carried) not in (10, 20):
-            return None
-        offset = len(carried) // 10
-        base_num = number - offset
-        if base_num < 3:
-            return None
-        base_spar = self.find(series, base_num)
-        if base_spar is None:
-            return None
-        for c in carried:
-            if c not in self.tables.ix:
-                raise BadDraft(f"Unknown champion key: {c}")
-        if len(set(carried)) != len(carried):
-            raise BadDraft("Duplicate champions in carried draft")
-        vault = dict(base_spar.vault)
-        if set(carried) & set(vault):
-            raise BadDraft("Carried champion already in Fearless vault")
-        slots = base_spar.slots
-        for i, champ in enumerate(carried):
-            g_num = base_num + (i // 10)
-            team = slots[i % 10].team
-            vault[champ] = (g_num, team)
-        return make_carried_game(base_spar, number, vault, tuple(carried))
+        for start in range(0, len(carried), PICKS):
+            if spar.next_game is None:
+                return None
+            board = self.board(spar, carried[start:start + PICKS])
+            if board.refusal is not None:
+                raise BadDraft(f"The carried Game {spar.game.number} draft breaks Fearless rules at {board.refusal.champion}")
+            spar = self.carry(board)
+        return spar
+
+    def carry(self, board: Board) -> SparGame:
+        spar = board.spar
+        vault = dict(spar.vault)
+        vault.update({t.champion: (spar.game.number, t.slot.team) for t in board.taken})
+        return make_carried_game(spar, spar.next_game, vault, spar.carried + tuple(board.picks))
 
     def referee(self, spar: SparGame, taken: list[Taken], champion: str) -> Refusal | None:
         if champion in spar.vault:
