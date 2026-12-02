@@ -133,6 +133,27 @@ async function lockBinding(page, tapOrClick) {
   return { seen, pass: want.every(([scenario, branch, locked], i) => seen[i].scenario === scenario && seen[i].branch === branch && seen[i].locked === locked) };
 }
 
+async function carryForward(page, tapOrClick) {
+  let settles = await page.evaluate(() => window.__wargraph.settle.length);
+  const step = async (sel) => {
+    await tapOrClick(sel);
+    await waitSettles(page, ++settles);
+    return snapshot(page);
+  };
+  const scn = (id) => `.scenarios .scn[data-scenario=${id}]`;
+  const fromB = await snapshot(page);
+  await step(scn("g3"));
+  await step(".rail .stop[data-branch=a]");
+  await tapOrClick("[data-testid=lock-line]");
+  const fromA = await step(scn("g4"));
+  const g4b = await step(".rail .stop[data-branch=b]");
+  const pass =
+    fromB.scenario === "g4" && fromB.carry === "Continuing from locked Game 3 · Scaling front line" && ["Ironvale", "Kite"].every((n) => fromB.vaultG3.includes(n)) &&
+    fromA.carry === "Continuing from locked Game 3 · Early tempo jungle" && ["Harrow", "Strafe"].every((n) => fromA.vaultG3.includes(n)) && !fromA.vaultG3.includes("Ironvale") &&
+    fromA.locks === 30 && fromB.locks === 30 && fromA.pools !== fromB.pools && !g4b.locked;
+  return { pass, seen: [fromB.vaultG3.join(","), fromA.vaultG3.join(",")] };
+}
+
 async function reachByTab(page, selectors) {
   await page.focus(".brand");
   const reached = new Set();
@@ -154,10 +175,13 @@ async function layout(page) {
       const r = el.getBoundingClientRect();
       return Math.min(r.width, r.height);
     });
+    const stage = document.querySelector(".stage");
+    const scrolls = getComputedStyle(stage).overflowY === "auto";
     const clipped = [".vault", ".draft", ".macro", ".pools", ".rail", ".answer", ".strategists", ".actions"].filter((sel) => {
       const el = document.querySelector(sel);
       const r = el.getBoundingClientRect();
-      return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1 || r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5;
+      const below = scrolls && sel !== ".actions" ? r.bottom > stage.getBoundingClientRect().top + stage.scrollHeight + 0.5 : r.bottom > innerHeight + 0.5;
+      return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1 || below || r.right > innerWidth + 0.5;
     });
     let smallest = Infinity;
     let smallestText = "";
@@ -189,13 +213,14 @@ async function layout(page) {
         agents: Math.min(...sizes(".agent-list .agent")),
         scenarios: Math.min(...sizes(".scenarios .scn")),
         evidence: Math.min(...sizes(".toplinks a")),
+        home: Math.min(...sizes(".topbar .brand")),
       },
       evidenceLinks: (() => {
         const links = [...document.querySelectorAll(".toplinks a")];
         const hrefs = links.map((a) => a.getAttribute("href")).join(" ");
         return hrefs === "/results /verified" && links.every((a) => {
           const r = a.getBoundingClientRect();
-          return a.checkVisibility() && a.getAttribute("aria-label") && r.left >= 0 && r.right <= innerWidth && r.top >= 0;
+          return a.checkVisibility() && a.getAttribute("aria-label") && /^(Backtest|Judges)$/.test(a.innerText.trim()) && r.left >= 0 && r.right <= innerWidth && r.top >= 0;
         });
       })(),
       poolNames: [...document.querySelectorAll(".pools tbody th[scope=row]")].map((th) => th.textContent.trim()).join(",") === "Top,Jungle,Mid,Bot,Support",
@@ -336,6 +361,7 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
   const backG3 = await snapshot(page);
   const g4Metrics = await page.evaluate(() => ({ feedback: window.__wargraph.feedback, settle: window.__wargraph.settle }));
   const lockFlow = await lockBinding(page, tapOrClick);
+  const carry = await carryForward(page, tapOrClick);
   const keyboardReach = await reachByTab(page, ['.toplinks a[href="/results"]', '.toplinks a[href="/verified"]']);
   const videoPath = video ? await page.video()?.path() : null;
   await context.close();
@@ -347,7 +373,9 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     return [key, v];
   }));
   const dossier = {
-    chosenLine: plain.includes(finalState.coachLine) && plain.includes("Branch A · Early tempo jungle"),
+    chosenLine: plain.includes(finalState.coachLine) && plain.includes("Your selected line · preview, not locked") && plain.includes("Branch A · Early tempo jungle"),
+    referee: plain.includes("Referee alternative: "),
+    simulatedCohort: !/historical/i.test(plain),
     alternatives: ["Scaling front line", "Off-meta flex", "Early-Tempo", "Scaling Teamfight", "Pool-Starvation"].every((s) => plain.includes(s)),
     pools: plain.includes("Remaining legal role pools") && (pools.g4JNG ?? "").split("|")[0].split(",").filter(Boolean).every((n) => plain.includes(n)),
     macro: plain.includes("First Dragon by 14:00") && Boolean(finalState.macro) && (finalState.macro.match(/\d+–\d+%/g) ?? []).every((b) => plain.includes(b)),
@@ -383,6 +411,9 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
       /Game 4, series 2–1/.test(g4Doc) && /Game 5 happens only if/.test(g4Doc) && !/Game 5 will be played/.test(g4Doc) &&
       backG3.scenario === "g3" && backG3.pools === initial.pools && backG3.macro === initial.macro && backG3.response.join() === initial.response.join(),
     lockBinding: lockFlow.pass,
+    carryForward: carry.pass && g4A.carry === "Default Game 4 preview · lock a Game 3 line to carry it forward",
+    lockWhy: snapC.lockWhy !== null && snapC.lockWhy.includes(snapC.refusals[0]) && /band and gold hidden/.test(snapC.lockWhy) && snapA.lockWhy === null,
+    consequence: [initial, snapB, snapC, g4A].every((s) => /^Pick .+ now → .+ CV keeps \d+ \w+ and \d+ \w+ comfort picks$/.test(s.consequence)),
     evidenceLinks: keyboardReach && [lay0, layG4].every((l) => l.evidenceLinks && l.poolNames),
     macroHeader: [lay0, layB, layC, layG4].every((l) => l.macroHeader),
     labels: [lay0, layB, layG4, layG4C].every((l) => l.labels.count >= 7 && l.labels.lanes && !l.labels.overlap && l.labels.minPx >= BARS.phoneFont),
@@ -417,6 +448,7 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     snaps: snaps.map((s) => ({ branch: s.branch, supported: s.supported, response: s.response.slice(0, 3), macro: s.macro, stamp: s.stamp, lockDisabled: s.lockDisabled, call: s.callChange, planners: s.planners.map((p) => `${p.id}:${p.status}${p.call ? `:${p.call}` : ""}`) })),
     dossier,
     lockFlow: lockFlow.seen.map((x) => `${x.scenario}${x.branch}${x.locked ? "L" : ""}`).join(" "),
+    carry: carry.seen,
     errors,
     external,
     checks,
@@ -463,7 +495,7 @@ async function main() {
       for (let i = 1; i <= TRIALS; i++) {
         const r = await trial(browser, base, size, i, shotsDir, downloadsDir, null);
         results.push(r);
-        console.log(`${size.name} trial ${i}: ${r.pass ? "PASS" : "FAIL"} ttv=${r.ttv} p95=${r.p95Frame} feedback=${r.feedback.join("/")} settle=${r.settle.join("/")} preview=${r.preview} export=${r.exportWall}${r.pass ? "" : " failed=" + Object.entries(r.checks).filter(([, v]) => !v).map(([k]) => k).join(",") + " lockFlow=" + r.lockFlow}`);
+        console.log(`${size.name} trial ${i}: ${r.pass ? "PASS" : "FAIL"} ttv=${r.ttv} p95=${r.p95Frame} feedback=${r.feedback.join("/")} settle=${r.settle.join("/")} preview=${r.preview} export=${r.exportWall}${r.pass ? "" : " failed=" + Object.entries(r.checks).filter(([, v]) => !v).map(([k]) => k).join(",") + " lockFlow=" + r.lockFlow + " carry=" + r.carry.join(" / ") + " clipped=" + JSON.stringify(r.clipped) + " min=" + JSON.stringify(r.minFont) + " targets=" + JSON.stringify(r.targets)}`);
       }
       const first = results.find((r) => r.size === size.name && r.trial === 1);
       for (const s of first.shots) fs.copyFileSync(s.file, path.join(reportDir, s.label ? `${size.name}-g4.png` : `${size.name}-${s.t}s.png`));

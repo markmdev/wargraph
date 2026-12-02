@@ -54,13 +54,13 @@ function macroBlock(e: BranchEval, room: Room): string {
     const [blo, bhi] = room.baseline.bands![k];
     return `<tr><th>${esc(labels[k])}</th><td>${lo}–${hi}%</td><td>${blo}–${bhi}%</td></tr>`;
   }).join("");
-  return `<p>First Dragon by 14:00 in similar historical drafts: <strong>${esc(e.macro.label)}</strong>, ${e.macro.nBand} games, at least ${FLOOR.series} series and ${FLOOR.opponents} opponents, no series above 10%.</p>
+  return `<p>First Dragon by 14:00 in similar simulated drafts: <strong>${esc(e.macro.label)}</strong>, ${e.macro.nBand} games, at least ${FLOOR.series} series and ${FLOOR.opponents} opponents, no series above 10%.</p>
     <table><tr><th>Outcome</th><th>This cohort</th><th>All ${room.scenario.game.us}-side games</th></tr>${rows}</table>
     ${goldBlock(e, room)}
-    <p class="note">Descriptive, historical cohort, not a causal effect. Prepare the 6:00, 10:00 and 14:00 checkpoints for this pattern; it does not predict the series.</p>`;
+    <p class="note">Descriptive, simulated cohort, not a causal effect. Prepare the 6:00, 10:00 and 14:00 checkpoints for this pattern; it does not predict the series.</p>`;
 }
 
-export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[], judged: Judged[]): Dossier {
+export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[], judged: Judged[], locked: BranchEval | null): Dossier {
   const s = room.scenario;
   const prep = judged.find((j) => j.call === "prep");
   const refusals = [
@@ -69,8 +69,13 @@ export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[
     ...judged.filter((j) => j.status !== "scored").flatMap((j) => j.reasons.map((r) => `${j.spec.name}: ${r}`)),
   ];
   const line = chosen.projection.line;
+  const isLocked = locked?.branch.id === chosen.branch.id;
+  const lockedOther = locked && !isLocked
+    ? `<section><h3>Locked Game ${s.game.number} line</h3><p class="line" data-field="locked">Branch ${locked.branch.letter} · ${esc(locked.branch.name)}: ${esc(lineText(locked.projection.line))}</p><p class="note">This is the line you locked. The rest of this dossier preps the line you are previewing.</p></section>`
+    : "";
+  const carried = s.basis ? `<p class="note" data-field="basis">Continuing from locked Game ${s.prior[s.prior.length - 1].number} · ${esc(s.basis)}</p>` : "";
   const their = picksOf(chosen.projection.actions, other(s.game.us)).map((a) => `${a.champion} (${ROLE_LABEL[a.role!]})`);
-  const locked = s.prior.flatMap((g) => picksOf(g.actions).map((a) => a.champion));
+  const vault = s.prior.flatMap((g) => picksOf(g.actions).map((a) => a.champion));
   const usSide = s.game.us;
   const alternatives = [
     ...others.map((o) => `<li><strong>Branch ${o.branch.letter} · ${esc(o.branch.name)}</strong>: ${esc(lineText(o.projection.line))} — ${o.supported ? `supported, ${usSide} first dragon ${o.macro.bands![usSide][0]}–${o.macro.bands![usSide][1]}%` : "needs a scrim · off support"}</li>`),
@@ -88,11 +93,14 @@ export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[
     <h2>${esc(US)} vs ${esc(THEM)} · Bo5 Full Fearless · Game ${s.game.number}, series ${s.score[0]}–${s.score[1]}</h2>
     <div class="meta">Patch ${esc(PATCH)} · ${esc(s.seat)} (${esc(s.selection)}) · Evidence source: <strong>${esc(SOURCE_LABEL)}</strong></div>
   </header>
-  <section><h3>Chosen Game ${s.game.number} line</h3>
+  ${carried}
+  ${lockedOther}
+  <section><h3>Your selected line · ${isLocked ? "locked" : "preview, not locked"}</h3>
     <p class="line" data-field="line">Branch ${chosen.branch.letter} · ${esc(chosen.branch.name)}: ${esc(lineText(line))}</p>
     <p>${line.map(([n, r], i) => `${i < 2 ? "Now" : "Later"} · ${ROLE_LABEL[r]} ${esc(n)}`).join(" · ")}</p>
     ${chosen.projection.fallbacks.length ? `<p>Fallbacks already applied: ${chosen.projection.fallbacks.map(esc).join("; ")}</p>` : ""}
-    <p>Status: <strong>${chosen.supported ? "Supported · within the release floor" : "Needs a scrim · off support"}</strong>${prep ? ` · Referee prep call: ${esc(prep.spec.name)}, ${esc(lineText(prep.line))} (${prep.band})` : ""}</p>
+    <p>Status: <strong>${chosen.supported ? "Supported · within the release floor" : "Needs a scrim · off support"}</strong></p>
+    ${prep ? `<p data-field="referee">Referee alternative: ${esc(prep.spec.name)}, ${esc(lineText(prep.line))} (${prep.band})${lineText(prep.line) === lineText(line) ? " · same as your line" : ""}</p>` : ""}
   </section>
   <section><h3>Opponent answer · synthetic policy</h3>
     <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${Math.floor(c.p * 20) * 5}–${Math.floor(c.p * 20) * 5 + 5}%`).join(" · ")}</p>
@@ -105,7 +113,7 @@ export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[
   </section>
   <section><h3>Macro consequence · First Dragon &amp; 14m Gold</h3>${macroBlock(chosen, room)}</section>
   <section><h3>Refusals</h3><ul data-field="refusals">${refusals.length ? refusals.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>None</li>"}</ul></section>
-  <section><h3>Fearless vault · ${locked.length} picks</h3><p>${locked.map(esc).join(", ")}</p></section>
+  <section><h3>Fearless vault · ${vault.length} picks</h3><p>${vault.map(esc).join(", ")}</p></section>
   <footer>Invented teams, champions and games. No match data, no Riot assets.</footer>
 </article>`;
   const document = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WARGRAPH series prep · Game ${s.game.number}</title><style>${PRINT_CSS}</style></head><body>${body}</body></html>`;

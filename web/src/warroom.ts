@@ -93,7 +93,7 @@ export function openRoles(actions: readonly Action[], side: Side): Role[] {
   return ROLES.filter((r) => !actions.some((a) => a.kind === "pick" && a.side === side && a.role === r));
 }
 
-function banFor(room: Room, actions: Action[], side: Side): string {
+export function banFor(room: Room, actions: Action[], side: Side): string {
   const target = other(side);
   const team = sideTeam(room.scenario, target);
   const legal = legalNow(actions, room.locks);

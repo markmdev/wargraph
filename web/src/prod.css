@@ -427,3 +427,163 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.carry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font: 600 11.5px/1.3 var(--mono);
+  color: var(--text-3);
+}
+
+.carry::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--text-3);
+  flex: none;
+}
+
+.carry.on {
+  color: var(--call);
+}
+
+.carry.on::before {
+  background: var(--call);
+  border-color: var(--call);
+}
+
+@media (max-width: 640px) {
+  .carry {
+    margin-bottom: 4px;
+    font-size: 11px;
+  }
+}
+
+.lock .tag {
+  display: none;
+}
+
+.crumb-teams {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumb-format {
+  flex: none;
+}
+
+@media (max-width: 1600px) {
+  .crumb-lead {
+    display: none;
+  }
+}
+
+.consequence {
+  margin: 0;
+  font: 500 12.5px/1.35 var(--font);
+  color: var(--text-2);
+}
+
+.lock-why {
+  display: none;
+  margin: 0;
+  font: 500 12px/1.35 var(--font);
+  color: var(--thin);
+}
+
+@media (max-width: 600px) {
+  .brand {
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+  }
+  .toplinks .short-label,
+  .toplinks span {
+    display: block;
+  }
+  .toplinks a {
+    flex-direction: column;
+    gap: 2px;
+    min-width: 44px;
+    padding: 0 3px;
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .toplinks svg {
+    width: 14px;
+    height: 14px;
+  }
+  .source-badge {
+    height: auto;
+    min-height: 32px;
+    max-width: 92px;
+    padding: 3px 6px;
+    white-space: normal;
+    line-height: 1.1;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+  .source-badge::before {
+    flex: none;
+  }
+  .stage {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .vault,
+  .draft,
+  .answer,
+  .rail,
+  .macro,
+  .pools,
+  .strategists {
+    min-height: auto;
+  }
+  .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    padding: 8px 0 2px;
+    background: var(--bg);
+    box-shadow: 0 -12px 14px -2px var(--bg);
+  }
+  .consequence {
+    font-size: 11.5px;
+  }
+  .lock-why:not([hidden]) {
+    display: block;
+    font-size: 11.5px;
+  }
+  .lock {
+    padding: 0;
+    font: 600 11px/1 var(--mono);
+    letter-spacing: -0.02em;
+  }
+  .lock .glyph {
+    display: none;
+  }
+  .lock .nm {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .lock .tag {
+    display: inline;
+    overflow: visible;
+  }
+  .ag-score small {
+    display: block;
+    font-size: 11px;
+    text-align: right;
+  }
+}

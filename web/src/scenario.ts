@@ -96,6 +96,7 @@ export interface Scenario {
   game: CurrentGame;
   ban: string;
   branches: Branch[];
+  basis: string | null;
 }
 
 const G3_SCENARIO: Scenario = {
@@ -118,6 +119,7 @@ const G3_SCENARIO: Scenario = {
     actions: assemble("red", ["Thicket", "Gloam", "Glint", "Nocta", "Psalm", "Dart", "Rune", "Dusk", "Ricochet"]),
   },
   ban: "Gloam",
+  basis: null,
   branches: [
     {
       id: "a",
@@ -175,6 +177,7 @@ const G4_SCENARIO: Scenario = {
     actions: assembleRoles("blue", ["Quill", "Gloam", "Prism", "Kite", "Lynx", "Halbrecht", "Nocta", "Vantor", ["Psalm", "SUP"]]),
   },
   ban: "Kite",
+  basis: null,
   branches: [
     {
       id: "a",

@@ -11,6 +11,7 @@ import { goldText } from "./macro.ts";
 import { compete, lineText, MAX_CHANGES, type Judged } from "./planners.ts";
 import { futureGames, PATCH, SCENARIOS, sideTeam, type Branch } from "./scenario.ts";
 import { goldChart, goldSpan, schematic } from "./schematic.ts";
+import { carryBanner, resolveScenario } from "./series.ts";
 import { isLocked, lockCurrent, openSession, selectBranch, selectedBranch, switchScenario as enterScenario } from "./session.ts";
 import { roleGlyphPath } from "./svg.ts";
 import { buildWorld, evaluateBranch, openRoom, type BranchEval, type PoolColumn, type Room } from "./warroom.ts";
@@ -36,6 +37,10 @@ interface ProbeState {
   g5Guaranteed: boolean;
   sourceBadge: string;
   refusals: string[];
+  carry: string | null;
+  vaultG3: string[];
+  consequence: string;
+  lockWhy: string | null;
 }
 
 interface Probe {
@@ -65,15 +70,23 @@ const glyph = (role: Role, size = 12, cls = "") => {
 };
 
 const world = buildWorld();
-const rooms = new Map<string, Room>(SCENARIOS.map((s) => [s.id, openRoom(world, s)]));
-const evals = new Map<string, BranchEval>();
+const session = openSession(SCENARIOS);
+const rooms = new Map<string, Room>();
+const roomFor = (id: string) => {
+  const before = SCENARIOS[SCENARIOS.findIndex((s) => s.id === id) - 1];
+  const key = `${id}@${(before && session.locked.get(before.id)) ?? "preview"}`;
+  if (!rooms.has(key)) rooms.set(key, openRoom(world, resolveScenario(world, SCENARIOS, session, id)));
+  return rooms.get(key)!;
+};
+const evals = new WeakMap<Room, Map<string, BranchEval>>();
 const evalOf = (room: Room, b: Branch) => {
-  const key = `${room.scenario.id}/${b.id}`;
-  if (!evals.has(key)) evals.set(key, evaluateBranch(room, b));
-  return evals.get(key)!;
+  if (!evals.has(room)) evals.set(room, new Map());
+  const byBranch = evals.get(room)!;
+  if (!byBranch.has(b.id)) byBranch.set(b.id, evaluateBranch(room, b));
+  return byBranch.get(b.id)!;
 };
 
-const firstRoom = rooms.get(SCENARIOS[0].id)!;
+const firstRoom = roomFor(SCENARIOS[0].id);
 const state = {
   room: firstRoom,
   branch: SCENARIOS[0].branches[0],
@@ -86,7 +99,6 @@ const state = {
 };
 state.judged = compete(state.room, state.current.projection.line);
 
-const session = openSession(SCENARIOS);
 const scenario = () => state.room.scenario;
 const short = (team: string) => (team === US ? "CV" : "HF");
 
@@ -100,7 +112,7 @@ function shell() {
   $("#app").innerHTML = `
   <header class="topbar">
     <a class="brand" href="/" aria-label="WARGRAPH home"><svg viewBox="0 0 24 24" class="brand-mark" aria-hidden="true"><path d="M4 18 L9 8 L14 14 L20 5"/><circle cx="4" cy="18" r="1.6"/><circle cx="9" cy="8" r="1.6"/><circle cx="14" cy="14" r="1.6"/><circle cx="20" cy="5" r="1.6"/></svg><span class="brand-word">WARGRAPH</span></a>
-    <nav class="crumbs" aria-label="Context"><span>Series prep</span><i></i><span>${US} vs ${THEM}</span><i></i><span>Bo5 · Full Fearless</span></nav>
+    <nav class="crumbs" aria-label="Context"><span class="crumb-lead">Series prep</span><i class="crumb-lead"></i><span class="crumb-teams">${US} vs ${THEM}</span><i></i><span class="crumb-format">Bo5 · Full Fearless</span></nav>
     <div class="scenarios" role="radiogroup" aria-label="Simulated series scenario">${tabs}</div>
     <div class="score" aria-label="Series score"></div>
     <div class="patch">Patch ${PATCH}</div>
@@ -132,14 +144,15 @@ function shell() {
       <section class="strategists" data-testid="strategists">
         <div class="sec-head"><h2>Draft strategists</h2><span class="sub">Same legal tree · ≤${MAX_CHANGES} changes · referee decides</span></div>
         <div class="agent-list" data-settled="false"></div>
-        <p class="referee"><b>Referee</b> Fearless legality · release floor ${FLOOR.games} games / ${FLOOR.series} series / ${FLOOR.opponents} opponents · CV evidence 10+ games per pick</p>
       </section>
       <section class="actions">
         <div class="callbox" data-change=""></div>
+        <p class="consequence" data-testid="consequence"></p>
         <div class="buttons">
           <button type="button" class="btn primary" data-testid="prep-line">Prep this line</button>
           <button type="button" class="btn ghost" data-testid="lock-line">Lock this line</button>
         </div>
+        <p class="lock-why" data-testid="lock-why" hidden></p>
       </section>
     </aside>
   </main>
@@ -177,13 +190,15 @@ function renderVault() {
     return `<div class="vault-row"><span class="vault-g">G${g.number}<small>${won}</small></span><ul>${ordered
       .map((a) => {
         const c = champ(a.champion);
-        return `<li class="lock ${teamOf(a)}" data-champ="${esc(a.champion)}" title="${esc(a.champion)} · ${ROLE_LABEL[a.role ?? c.role]}">${glyph(a.role ?? c.role, 11)}<span>${esc(a.champion)}</span></li>`;
+        return `<li class="lock ${teamOf(a)}" data-champ="${esc(a.champion)}" title="${esc(a.champion)} · ${ROLE_LABEL[a.role ?? c.role]}">${glyph(a.role ?? c.role, 11)}<span class="nm">${esc(a.champion)}</span><span class="tag" aria-hidden="true">${esc(a.champion.slice(0, 4))}</span></li>`;
       })
       .join("")}</ul></div>`;
   }).join("");
   const n = state.room.locks.size;
+  const carry = carryBanner(s, SCENARIOS);
+  const banner = carry ? `<p class="carry ${s.basis ? "on" : ""}" data-testid="carry">${esc(carry)}</p>` : "";
   $<HTMLElement>(".vault").dataset.rows = String(s.prior.length);
-  $(".vault").innerHTML = `<div class="sec-head"><h2>Fearless vault</h2><span class="sub"><b>${n}</b> picks locked for both teams in Games ${s.game.number}–5 · bans never carry</span></div>${rows}`;
+  $(".vault").innerHTML = `<div class="sec-head"><h2>Fearless vault</h2><span class="sub"><b>${n}</b> picks locked for both teams in Games ${s.game.number}–5 · bans never carry</span></div>${banner}${rows}`;
 }
 
 function renderLadder() {
@@ -333,9 +348,9 @@ function renderMacro(e: BranchEval) {
         })
         .join("")}</ul>
       <p class="cohort">Cohort · ${esc(m.label)} · <b>${m.nBand}</b> games · ${FLOOR.series}+ series · ${FLOOR.opponents}+ opponents · tick and dashed gold = all ${s.game.us}-side games · gold scale ±${(goldSpan(m.gold!, base.gold!) / 1000).toFixed(1)}k</p>
-      <p class="caveat">Descriptive, historical cohort, not a causal effect.</p>`
+      <p class="caveat">Descriptive, simulated cohort, not a causal effect.</p>`
     : `<div class="refuse" data-testid="off-support-stamp"><span class="stamp">Needs a scrim · Off support</span><p class="scope">Macro band and gold curve withheld · opponent answer still shown</p><ul>${e.refusals.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>`;
-  const gold = supported ? goldChart(m.gold!, base.gold!) : `<div class="gold-off"><span class="long">No gold curve off support</span><span class="short">Band + gold withheld · answer still shown</span></div>`;
+  const gold = supported ? goldChart(m.gold!, base.gold!) : `<div class="gold-off"><span class="long">No gold curve off support</span><span class="short">Withheld off support</span></div>`;
   const g14 = supported ? `<span class="g14" data-testid="gold-14">${goldText(m.gold!.median[14])}</span>` : "";
   $(".macro").innerHTML = `<div class="sec-head"><h2>Macro pressure</h2><span class="sub keep">First Dragon &amp; 14m Gold</span></div>
     <div class="macro-body ${supported ? "" : "is-off"}">
@@ -359,7 +374,7 @@ function renderAgents(pending: boolean) {
     .map((j, i) => {
       const status = j.status === "scored" ? "scored" : "refused";
       const chipHtml = j.call === "prep" ? `<span class="chip chip-call">Prep call</span>` : j.call === "tie" ? `<span class="chip tie">Tie</span>` : j.status === "scored" ? `<span class="chip">Scored</span>` : "";
-      const right = j.status === "scored" ? `<div class="ag-score"><b>${j.band}</b><small>${s.game.us} first dragon</small></div>` : `<span class="stamp small">Needs a scrim</span>`;
+      const right = j.status === "scored" ? `<div class="ag-score"><b>${j.band}</b><small><span class="long">${s.game.us} first dragon</span><span class="short">first dragon</span></small></div>` : `<span class="stamp small">Needs a scrim</span>`;
       const why = j.status === "scored" ? `${esc(j.spec.objective)} · ${j.changes === 0 ? "keeps your line" : `${j.changes} change${j.changes > 1 ? "s" : ""} to your line`}` : `Off support · ${esc(j.reasons.length > 1 ? `CV has under 10 games on ${j.reasons.length} of these picks` : j.reasons[0])}`;
       return `<article class="agent ${status} ${j.call ?? ""} ${pending ? "pending" : ""}" data-agent="${j.spec.id}" style="--i:${i}">
         ${agentIcon(j.spec.id)}
@@ -376,7 +391,24 @@ function prepCall(): Judged | null {
   return state.judged.find((j) => j.call === "prep") ?? null;
 }
 
+function consequence(e: BranchEval): string {
+  const now = e.projection.line.slice(0, 2);
+  const names = now.map(([n]) => n).join(" + ");
+  const next = e.pools.find((c) => !c.current);
+  if (!next) return `Pick ${names} now`;
+  const left = now.map(([, r]) => `${next.cells[r].us.length} ${ROLE_LABEL[r].toLowerCase()}`).join(" and ");
+  const short = now.map(([, r]) => `${next.cells[r].us.length} ${r}`).join(" · ");
+  return `<span class="long">Pick ${esc(names)} now → ${next.conditional ? `if Game ${next.game} happens` : `in Game ${next.game}`} CV keeps ${left} comfort picks</span><span class="short">${esc(names)} now → G${next.game}${next.conditional ? " if 2–2" : ""}: CV keeps ${short}</span>`;
+}
+
 function renderCall() {
+  const e = state.current;
+  const cons = $<HTMLElement>(".consequence");
+  cons.innerHTML = consequence(e);
+  cons.dataset.conditional = String(Boolean(e.pools.find((c) => !c.current)?.conditional));
+  const why = $<HTMLElement>(".lock-why");
+  why.hidden = e.supported;
+  why.textContent = e.supported ? "" : `Can't lock · ${e.refusals[0] ?? "off support"} · band and gold hidden, answer shown`;
   const call = $<HTMLElement>(".callbox");
   const prep = prepCall();
   const coach = lineText(state.current.projection.line);
@@ -447,11 +479,11 @@ function select(branch: Branch, t0: number) {
 
 function switchScenario(id: string, t0: number) {
   if (id === scenario().id) return;
-  const room = rooms.get(id)!;
+  enterScenario(session, id);
+  const room = roomFor(id);
   state.room = room;
   state.previous = null;
   state.hover = null;
-  enterScenario(session, id);
   state.branch = room.scenario.branches.find((b) => b.id === selectedBranch(session))!;
   state.current = evalOf(room, state.branch);
   state.judged = compete(room, state.current.projection.line);
@@ -560,7 +592,9 @@ function wireActions() {
   $<HTMLButtonElement>("[data-testid=prep-line]").addEventListener("click", () => {
     const t0 = performance.now();
     const s = scenario();
-    lastDossier = buildDossier(state.room, state.current, s.branches.filter((b) => b.id !== state.branch.id).map((b) => evalOf(state.room, b)), state.judged);
+    const lockedId = session.locked.get(s.id);
+    const locked = lockedId ? evalOf(state.room, s.branches.find((b) => b.id === lockedId)!) : null;
+    lastDossier = buildDossier(state.room, state.current, s.branches.filter((b) => b.id !== state.branch.id).map((b) => evalOf(state.room, b)), state.judged, locked);
     $(".dossier-body", dialog).innerHTML = lastDossier.body;
     dialog.showModal();
     afterPaint((t) => probe.preview.push(t - t0));
@@ -619,6 +653,10 @@ function probeState(): ProbeState {
     g5Guaranteed,
     sourceBadge: $("[data-testid=source-badge]").textContent?.trim() ?? "",
     refusals: [...e.refusals, ...state.judged.filter((j) => j.status !== "scored").flatMap((j) => j.reasons)],
+    carry: document.querySelector("[data-testid=carry]")?.textContent ?? null,
+    consequence: $(".consequence .long").textContent ?? "",
+    lockWhy: $<HTMLElement>(".lock-why").hidden ? null : $(".lock-why").textContent,
+    vaultG3: $$<HTMLElement>(".vault-row").filter((r) => r.querySelector(".vault-g")?.textContent?.startsWith("G3")).flatMap((r) => $$<HTMLElement>(".lock", r).map((li) => li.dataset.champ ?? "")),
   };
 }
 
