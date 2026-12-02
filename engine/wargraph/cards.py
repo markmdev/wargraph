@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import re
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from .guard import LeakError, assert_allowlisted
+from .index import STARTER, Protocol, protocol_by_definition
 from .release import MAX_SERIES_SHARE, MIN_EACH_OUTCOME, MIN_GAMES, MIN_OPPONENTS, MIN_SERIES, N_BUCKET, RATE_BAND
 
 CARD_IDS = ("coach-fork", "opponent-pick", "first-dragon", "gold-14m", "bo5-depth", "integrity")
 PROVENANCE = ("synthetic", "real_pack")
 LATE_SERIES_GATES = frozenset({"bo5_reach_game_4", "bo5_reach_game_5", "late_series_examples_local"})
-HOLDOUT_TEXT = "LEC Spring 2026 + LCS Splits 2–3 2026"
-PROMOTION_TEXT = "LCS Promotion 2026, scored separately and never gated"
 FORK_ARMS = ("blue_tempo_edge", "red_tempo_edge")
 ARM_LABEL = {"blue_tempo_edge": "Blue tempo edge", "red_tempo_edge": "Red tempo edge"}
 N_BAND = re.compile(r"^(\d{1,4})-(\d{1,4})$")
@@ -21,8 +20,8 @@ GATE_LABELS = {
     "dragon_label_rate": "Finished games with a resolved first-dragon-by-14 label",
     "holdout_scored_games": "Held-out games fully scored",
     "holdout_scored_series": "Held-out series fully scored",
-    "holdout_lcs_series": "Held-out LCS series",
-    "zero_accepted_illegal_drafts": "Illegal drafts accepted (historical and generated)",
+    "holdout_lcs_series": "Held-out {focus} series",
+    "zero_accepted_illegal_drafts": "Illegal drafts accepted (recorded and generated)",
     "fixtures_all_pass": "Corruption fixtures passed",
     "models_fitted": "Models fitted on pre-cutoff data",
     "policy_top5_lift": "Opponent Top-5 pick lift over the better baseline",
@@ -34,7 +33,7 @@ GATE_LABELS = {
     "late_series_examples_local": "Late-series examples verified locally",
     "disk_gib": "Added disk (GiB)",
     "peak_rss_gib": "Peak memory (GiB)",
-    "wall_minutes": "Wall time (minutes)",
+    "wall_minutes": "Wall time (seconds)",
 }
 HYPERPARAMETER_KEYS = frozenset({"frozen", "frozen_l2", "k_league_patch", "k_team", "k_team_patch", "l2", "universe_size"})
 
@@ -72,7 +71,16 @@ def _check_summary(summary: dict, provenance: str) -> dict:
         raise CardError("a synthetic self-test summary can only be labelled synthetic")
     if summary.get("verdict") not in ("GO", "NO-GO"):
         raise CardError("gate summary has no verdict")
+    if provenance == "real_pack" and protocol_of(summary) is not STARTER:
+        raise CardError("an invented-pack summary can only be labelled synthetic")
     return summary
+
+
+def protocol_of(summary: dict) -> Protocol:
+    try:
+        return protocol_by_definition(summary["split"]["holdout_definition"])
+    except StopIteration as error:
+        raise CardError("gate summary has an unknown holdout definition") from error
 
 
 def _fresh_games(gold: dict) -> int:
@@ -85,14 +93,17 @@ def scorecard(summary: dict, provenance: str) -> dict:
     ingest = s["ingest"]
     depth = s["bo5_depth"]["holdout_series_reaching"]
     fork = s["coach_fork"]
+    protocol = protocol_of(s)
     return {
         "provenance": provenance,
         "verdict": s["verdict"],
         "failed_gates": [k for k, g in gates.items() if not g["pass"]],
         "freeze_hash": s["freeze_hash"],
         "selection_hash": s["selection_hash"],
-        "split": {"cutoff": "2026-03-27", "series": dict(s["split"]["series"]), "holdout": HOLDOUT_TEXT,
-                  "promotion": PROMOTION_TEXT},
+        "split": {"cutoff": s["split"]["cutoff_utc"].replace("_", "-"), "train_season": protocol.train_season,
+                  "series": dict(s["split"]["series"]), "holdout": protocol.holdout_text,
+                  "promotion": f"{protocol.promotion_name}, scored separately and never gated",
+                  "promotion_name": protocol.promotion_name},
         "ingest": {
             "series_attempted": gates["series_attempted"]["value"],
             "candidate_finished_games": ingest["candidate_finished_games"],
@@ -108,7 +119,8 @@ def scorecard(summary: dict, provenance: str) -> dict:
             "disk_gib": gates["disk_gib"]["value"],
             "workers": s["resources"]["workers"],
         },
-        "gates": [{"id": k, "label": GATE_LABELS[k], "value": g["value"], "threshold": g["threshold"], "pass": g["pass"]}
+        "gates": [{"id": k, "label": GATE_LABELS[k].format(focus=protocol.focus_name), "value": g["value"],
+                   "threshold": g["threshold"], "pass": g["pass"]}
                   for k, g in gates.items() if k in GATE_LABELS],
         "first_selection_unknown": s["rules"]["first_selection_holdout"]["holder_unknown"],
         "policy": {"holdout": _policy(s["policy"]), "promotion": _policy(s["policy"]["promotion"])},
@@ -139,9 +151,20 @@ def _pct(x: float, places: int = 1) -> str:
     return f"{x * 100:.{places}f}%"
 
 
-def _num(x: float, places: int = 4) -> str:
-    text = Decimal(repr(abs(x))).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
-    return ("−" if x < 0 else "") + str(text)
+def _num(x: float, places: int = 4, rounding=ROUND_HALF_UP) -> str:
+    text = Decimal(repr(x)).quantize(Decimal(1).scaleb(-places), rounding=rounding)
+    return ("−" if text < 0 else "") + str(abs(text))
+
+
+def _interval(low: float, high: float, places: int = 4) -> str:
+    return f"{_num(low, places, ROUND_FLOOR)} to {_num(high, places, ROUND_CEILING)}"
+
+
+def _pp_interval(low: float, high: float) -> str:
+    def pp(x: float, rounding) -> str:
+        value = Decimal(repr(x * 100)).quantize(Decimal("0.01"), rounding=rounding)
+        return ("+" if value >= 0 else "−") + f"{abs(value)} pp"
+    return f"{pp(low, ROUND_FLOOR)} to {pp(high, ROUND_CEILING)}"
 
 
 def _thousands(n: int) -> str:
@@ -193,7 +216,7 @@ def _fork_card(fork: dict) -> dict:
     }
 
 
-def _pick_card(policy: dict) -> dict:
+def _pick_card(policy: dict, protocol: Protocol) -> dict:
     boot = policy["bootstrap"]
     top5 = policy["top5_accuracy"]
     better = policy["better_baseline"]
@@ -204,25 +227,25 @@ def _pick_card(policy: dict) -> dict:
         "title": f"The offline policy model has the opponent's next pick in its Top 5 {top5['model'] / top5[better]:.1f}× as often as the best baseline",
         "headline": {"value": _pp(policy["lift"]), "label": f"Top-5 lift over the better baseline ({better_label})"},
         "figures": [
-            {"label": "95% paired series-bootstrap interval", "value": f"{_pp(boot['ci95_low'])} to {_pp(boot['ci95_high'])}"},
+            {"label": "95% paired series-bootstrap interval, rounded outwards", "value": _pp_interval(boot["ci95_low"], boot["ci95_high"])},
             {"label": "Model Top-5 accuracy", "value": _pct(top5["model"])},
             {"label": f"Better baseline ({better_label})", "value": _pct(top5[better])},
             {"label": "Held-out pick steps · series", "value": f"{_thousands(policy['pick_steps'])} · {policy['series']}"},
             {"label": "Bootstrap", "value": f"{_thousands(boot['draws'])} draws · seed {boot['seed']}"},
         ],
         "limits": [
-            f"LCS Promotion 2026 is out of distribution: {_pp(promo['lift'])} on {promo['series']} series, reported, not gated.",
+            f"{protocol.promotion_name} is out of distribution: {_pp(promo['lift'])} on {promo['series']} series, reported, not gated.",
             "Every series gets equal weight; only champions legal at that pick are ranked, for model and baselines alike.",
         ],
     }
 
 
-def _dragon_card(macro: dict) -> dict:
+def _dragon_card(macro: dict, protocol: Protocol) -> dict:
     boot = macro["bootstrap"]
     promo = macro["promotion"]
     neither = macro["class_share"]["neither"]
     limits = [
-        f"LCS Promotion 2026 missed: Brier change {_num(promo['brier_delta'])} on {promo['series']} series. Reported, not gated.",
+        f"{protocol.promotion_name} missed: Brier change {_num(promo['brier_delta'])} on {promo['series']} series. Reported, not gated.",
         "Descriptive forecast from the completed draft at the 14:00 cut, not a causal effect of a pick.",
     ]
     if neither == 0:
@@ -233,7 +256,7 @@ def _dragon_card(macro: dict) -> dict:
         "headline": {"value": _num(macro["brier_delta"]), "label": "Multiclass Brier reduction (blue / red / neither)"},
         "figures": [
             {"label": "Brier · baseline → model", "value": f"{_num(macro['brier_baseline'])} → {_num(macro['brier_model'])}"},
-            {"label": "95% paired series-bootstrap interval", "value": f"{_num(boot['ci95_low'])} to {_num(boot['ci95_high'])}"},
+            {"label": "95% paired series-bootstrap interval, rounded outwards", "value": _interval(boot["ci95_low"], boot["ci95_high"])},
             {"label": "Held-out games · series", "value": f"{macro['games']} · {macro['series']}"},
         ],
         "limits": limits,
@@ -291,7 +314,7 @@ def _integrity_card(s: dict) -> dict:
             {"label": "Canonical drafts", "value": f"{g['canonical_draft_rate']['value'] * 100:.2f}%"},
             {"label": "First-dragon labels", "value": _pct(g["dragon_label_rate"]["value"], 0)},
             {"label": "Series attempted", "value": str(g["series_attempted"]["value"])},
-            {"label": "Wall time", "value": f"{round(g['wall_minutes']['value'] * 60)} s"},
+            {"label": "Wall time (seconds)", "value": f"{round(g['wall_minutes']['value'] * 60)} s"},
         ],
         "limits": ["Fixtures are planted corruptions in synthetic feeds; they prove the checks refuse bad input, not that every real anomaly is known."],
     }
@@ -299,13 +322,15 @@ def _integrity_card(s: dict) -> dict:
 
 def _cohort(s: dict, provenance: str) -> str:
     source = "LoL starter pack" if provenance == "real_pack" else "invented synthetic pack"
-    return f"{s['gates']['series_attempted']['value']}-series {source} · holdout {HOLDOUT_TEXT}"
+    return f"{s['gates']['series_attempted']['value']}-series {source} · holdout {protocol_of(s).holdout_text}"
 
 
 def verified_payload(summary: dict, provenance: str) -> dict:
     s = _check_summary(summary, provenance)
     card = scorecard(s, provenance)
-    cards = [_fork_card(s["coach_fork"]), _pick_card(s["policy"]), _dragon_card(s["macro"]), _gold_card(s["gold_14m"]),
+    protocol = protocol_of(s)
+    cards = [_fork_card(s["coach_fork"]), _pick_card(s["policy"], protocol), _dragon_card(s["macro"], protocol),
+             _gold_card(s["gold_14m"]),
              _depth_card(s["bo5_depth"]["holdout_series_reaching"], s["gates"]), _integrity_card(s)]
     return {"schema": 2, "provenance": provenance, "cohort": _cohort(s, provenance), "freeze_hash": s["freeze_hash"],
             "scorecard": card, "cards": cards}

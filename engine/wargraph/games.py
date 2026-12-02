@@ -10,16 +10,6 @@ from .index import PackIndex, SeriesEntry, patch_name
 CLASSES = ("blue", "red", "neither")
 FLAG = {True: "true", False: "false", None: "blank"}
 FEARLESS_EVENT_SHARE = 0.95
-REGION = {"lck": "lck", "lec": "lec", "lcs": "na", "lta north": "na", "lta south": "sa", "lta cross": "cross"}
-
-
-def region_of(event: str) -> str:
-    text = event.lower()
-    for prefix, region in REGION.items():
-        if text.startswith(prefix):
-            return region
-    return "other"
-
 
 @dataclass
 class GameData:
@@ -117,7 +107,7 @@ def fearless_events(drafts_by_series: dict, index: PackIndex) -> dict:
         by_event[entry.event][1] += int(repeat)
     formats = {}
     for entry in index.series:
-        rules = rules_for(entry.season)
+        rules = rules_for(entry.era)
         if rules.fearless == "declared":
             formats[entry.event] = "fearless"
             continue
@@ -169,7 +159,7 @@ def assemble(index: PackIndex, feeds: dict) -> Assembly:
                 reasons["feed_game_missing"] += 1
                 counters["games_csv_rows_without_feed_game"] += 1
                 continue
-            check = canonicalize(record, entry.season, index.names_by_id)
+            check = canonicalize(record, entry.era, index.names_by_id)
             draft, reason = check.draft, check.reason or record.rejected
             if check.draft is not None and record.rejected:
                 draft = None
@@ -188,7 +178,7 @@ def assemble(index: PackIndex, feeds: dict) -> Assembly:
             number = row.game_number or record.number or 0
             data = GameData(entry.series_id, row.game_id, number, entry,
                             (row.started_at or entry.scheduled, entry.series_id, number),
-                            patch_name(row.patch or record.patch), region_of(entry.event), draft, winner, label,
+                            patch_name(row.patch or record.patch), index.protocol.region_of(entry.event), draft, winner, label,
                             label_reason, lineup, played, reason, gold=gold, gold_semantics=cumulative)
             series_games.append(data)
             if draft is not None and entry.split in ("train", "dev"):
@@ -211,7 +201,7 @@ def assemble(index: PackIndex, feeds: dict) -> Assembly:
             data.reason = wrap.reason if data.draft is not None else (data.reason or "draft_rejected")
             data.locked_before = wrap.locked_before
             data.fearless = fearless
-            if rules_for(entry.season).first_selection:
+            if rules_for(entry.era).first_selection:
                 data.choice = choice_outcome(wrap)
             if data.reason is not None:
                 reasons[data.reason] += 1

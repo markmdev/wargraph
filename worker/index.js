@@ -117,7 +117,7 @@ function receiptsPage(p) {
 <section class="card" id="receipts"><h2>Release-floor receipts</h2>
 <p class="note">${esc(p.cohort)}. Fixed cards from one frozen offline run. Counts are 25-wide bands and rates 5-point bands where a cohort is shown. No per-match rows, names or model weights are stored here.</p>
 <div class="receipts">${p.cards.map((c, i) => cardHtml(c, i === 0)).join("")}</div></section>
-<form class="signout" method="post" action="/verified/logout"><span>Shown to judges and organizers for this event only. Exact late-series receipts stay on your own machine: <code>uv run --offline wargraph local --pack &lt;path&gt;</code>.</span><button type="submit">Sign out</button></form>
+<form class="signout" method="post" action="/verified/logout"><span>Shown to judges and organizers for this event only. Exact late-series receipts stay on your own machine: <code>uv --directory engine run --offline wargraph local --pack &lt;path&gt;</code>.</span><button type="submit">Sign out</button></form>
 </main>`;
   return privateResponse(shell("WARGRAPH · Judge receipts", body), 200, "text/html; charset=utf-8");
 }

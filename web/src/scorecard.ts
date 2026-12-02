@@ -33,7 +33,14 @@ export interface Scorecard {
   failed_gates: string[];
   freeze_hash: string;
   selection_hash: string;
-  split: { cutoff: string; series: { train: number; dev: number; holdout: number; promotion: number }; holdout: string; promotion: string };
+  split: {
+    cutoff: string;
+    train_season: number;
+    series: { train: number; dev: number; holdout: number; promotion: number };
+    holdout: string;
+    promotion: string;
+    promotion_name: string;
+  };
   ingest: {
     series_attempted: number;
     candidate_finished_games: number;
@@ -68,6 +75,12 @@ const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
 const pp = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(2)} pp`;
 const num = (x: number, digits: number) => `${x < 0 ? "−" : ""}${Math.abs(x).toFixed(digits)}`;
 const int = (n: number) => n.toLocaleString("en-US");
+const outward = (x: number, digits: number, round: (v: number) => number) => {
+  const f = 10 ** digits;
+  return round(Number((x * f).toPrecision(12))) / f;
+};
+const ci = (c: number[], digits = 4) => `${num(outward(c[0], digits, Math.floor), digits)} to ${num(outward(c[1], digits, Math.ceil), digits)}`;
+const ppci = (c: number[]) => `${pp(outward(c[0], 4, Math.floor))} to ${pp(outward(c[1], 4, Math.ceil))}`;
 
 const FIXTURES: Record<string, string> = {
   clean_series_accepted: "Clean series accepted",
@@ -120,7 +133,8 @@ function gateValue(id: string, v: number | boolean): string {
 function gateBar(id: string, t: number | boolean): string {
   if (typeof t === "boolean") return "fitted";
   if (id === "zero_accepted_illegal_drafts") return "= 0";
-  if (["disk_gib", "peak_rss_gib", "wall_minutes"].includes(id)) return `≤ ${id === "wall_minutes" ? `${t} min` : `${t} GiB`}`;
+  if (id === "wall_minutes") return `≤ ${int(t * 60)} s`;
+  if (id.endsWith("_gib")) return `≤ ${t} GiB`;
   if (id.endsWith("_above_zero")) return "> 0";
   return `≥ ${gateValue(id, t)}`;
 }
@@ -171,32 +185,44 @@ export function scorecardHtml(d: Scorecard): string {
   const depth = d.bo5_depth.reaching;
   const better = pol.better_baseline === "opponent_patch" ? "Opponent / patch" : "League / patch";
   const arms = Object.entries(d.coach_fork.arms);
-  const source = real ? `the ${int(d.ingest.series_attempted)}-series LoL starter pack, once, offline, in ${d.ingest.wall_seconds} seconds` : `the invented ${int(d.ingest.series_attempted)}-series synthetic pack`;
-  const kicker = real ? "Pre-registered temporal backtest" : "Synthetic demo run · invented pack · planted signal";
-  const lede = real
-    ? `${ENGINE_NOTE} Results below come from ${source}. Only aggregate scores leave that machine.`
-    : `${ENGINE_NOTE} This page runs that pipeline on ${source}, whose signal is planted on purpose. It proves the pipeline runs end to end and refuses bad input. It says nothing about how the model does on real games; judges see the real-pack scorecard after signing in.`;
   const promoMiss = mpro.delta < 0
-    ? `<p class="miss-note"><b>Reported miss.</b> On the ${mpro.series} LCS Promotion series (out of distribution) the draft model is worse than the baseline by ${num(-mpro.delta, 4)}, interval ${num(mpro.ci95[0], 4)} to ${num(mpro.ci95[1], 4)} on ${mpro.games} games. It neither confirms nor rules out a real loss out of distribution.</p>`
+    ? `<p class="miss-note"><b>Reported miss.</b> On the ${mpro.series} ${esc(d.split.promotion_name)} series (out of distribution) the draft model is worse than the baseline by ${num(-mpro.delta, 4)}, interval ${ci(mpro.ci95)} on ${mpro.games} games. It neither confirms nor rules out a real loss out of distribution.</p>`
     : "";
-  return `
-    <section class="hero">
-      <p class="kicker">${kicker} · frozen ${esc(d.freeze_hash)}</p>
-      <h1 data-testid="gate-line">${real ? "" : "Synthetic demo · "}${esc(gateLine(d))}</h1>
-      <p class="verdict ${d.verdict === "GO" ? "go" : "nogo"}" data-testid="verdict">${esc(real ? verdictLine(d) : `Self-test on invented data: ${d.verdict}. Not a result on real games.`)}</p>
-      <div class="kpis">
-        <div><b>${pp(pol.lift)}</b><span>Opponent Top-5 pick lift</span><small>95% CI ${pp(pol.ci95[0])} to ${pp(pol.ci95[1])}</small></div>
-        <div><b>${num(mac.delta, 4)}</b><span>First Dragon by 14:00 Brier reduction</span><small>95% CI ${num(mac.ci95[0], 4)} to ${num(mac.ci95[1], 4)}</small></div>
+  const tag = real ? "" : ` <span class="pack-tag">Invented pack</span>`;
+  const neither = mac.class_share.neither === 0
+    ? "no held-out game reached 14:00 without a dragon, so the neither class is untested on the holdout."
+    : "scored as its own class, like blue and red.";
+  const kpis = `
+        <div><b>${pp(pol.lift)}</b><span>Opponent Top-5 pick lift</span><small>95% CI ${ppci(pol.ci95)}</small></div>
+        <div><b>${num(mac.delta, 4)}</b><span>First Dragon by 14:00 Brier reduction</span><small>95% CI ${ci(mac.ci95)}</small></div>
         <div><b>${pct(d.gold_14m.fresh_same_clock_rate, 0)}</b><span>Fresh same-clock 14m earned gold</span><small>${int(d.gold_14m.fresh)} / ${int(d.gold_14m.eligible)} held-out games</small></div>
-        <div><b>${d.fixtures.passed}/${d.fixtures.total}</b><span>Corruption fixtures</span><small>${d.ingest.accepted_illegal} illegal drafts accepted</small></div>
+        <div><b>${d.fixtures.passed}/${d.fixtures.total}</b><span>Corruption fixtures</span><small>${d.ingest.accepted_illegal} illegal drafts accepted</small></div>`;
+  const hero = real
+    ? `
+    <section class="hero">
+      <p class="kicker">Pre-registered temporal backtest · frozen ${esc(d.freeze_hash)}</p>
+      <h1 data-testid="gate-line">${esc(gateLine(d))}</h1>
+      <p class="verdict ${d.verdict === "GO" ? "go" : "nogo"}" data-testid="verdict">${esc(verdictLine(d))}</p>
+      <div class="kpis">${kpis}</div>
+      <p class="lede">${esc(`${ENGINE_NOTE} Results below come from the ${int(d.ingest.series_attempted)}-series LoL starter pack, run once, offline, in ${d.ingest.wall_seconds} seconds. Only aggregate scores leave that machine.`)}</p>
+    </section>`
+    : `
+    <section class="hero selftest">
+      <p class="kicker">Invented pack · planted signal · frozen ${esc(d.freeze_hash)}</p>
+      <h1 data-testid="gate-line">Synthetic pipeline self-test · real-pack scorecard is behind <a href="/verified">/verified</a></h1>
+      <p class="lede">${esc(`${ENGINE_NOTE} This page runs that pipeline on an invented ${int(d.ingest.series_attempted)}-series pack (invented leagues, teams, champions, dates and split sizes) whose signal is planted on purpose. Every number below is about that invented pack. None is a result on real games.`)}</p>
+      <div class="sanity" data-testid="sanity">
+        <h2>Invented-pack sanity check</h2>
+        <p data-testid="verdict">${esc(`${gateLine(d)} on invented data. The pipeline recovered the planted signal and refused every planted corruption.`)}</p>
+        <div class="kpis quiet">${kpis}</div>
       </div>
-      <p class="lede">${esc(lede)}</p>
-    </section>
+    </section>`;
+  return `${hero}
 
     <section class="card" id="split">
-      <h2>Temporal holdout</h2>
+      <h2>Temporal holdout${tag}</h2>
       <div class="splitbar" role="img" aria-label="Series split">
-        <span class="s-train" style="flex:${split.train}"><b>${split.train}</b> train · 2025</span>
+        <span class="s-train" style="flex:${split.train}"><b>${split.train}</b> train · ${d.split.train_season}</span>
         <span class="s-dev" style="flex:${Math.max(split.dev, 60)}"><b>${split.dev}</b> dev</span>
         <span class="s-hold" style="flex:${Math.max(split.holdout, 60)}"><b>${split.holdout}</b> holdout</span>
         <span class="s-pro" style="flex:${Math.max(split.promotion, 46)}"><b>${split.promotion}</b> promo</span>
@@ -213,7 +239,7 @@ export function scorecardHtml(d: Scorecard): string {
 
     <div class="two">
       <section class="card" id="policy">
-        <h2>Opponent next pick · Top-5 accuracy</h2>
+        <h2>Opponent next pick · Top-5 accuracy${tag}</h2>
         ${bars(
           [
             { label: "Offline policy model", value: pol.top5.model, hot: true },
@@ -226,40 +252,40 @@ export function scorecardHtml(d: Scorecard): string {
         <table>
           <thead><tr><th>Slice</th><th>Steps · series</th><th>Model</th><th>Better baseline</th><th>Lift · 95% CI</th></tr></thead>
           <tbody>
-            <tr><td>Holdout</td><td>${int(pol.pick_steps)} · ${pol.series}</td><td>${pct(pol.top5.model)}</td><td>${pct(pol.top5[pol.better_baseline as "opponent_patch"])} <small>${better}</small></td><td><b>${pp(pol.lift)}</b> <small>${pp(pol.ci95[0])} to ${pp(pol.ci95[1])}</small></td></tr>
-            <tr class="ood"><td>Promotion · OOD</td><td>${int(pro.pick_steps)} · ${pro.series}</td><td>${pct(pro.top5.model)}</td><td>${pct(pro.top5[pro.better_baseline as "opponent_patch"])}</td><td>${pp(pro.lift)} <small>${pp(pro.ci95[0])} to ${pp(pro.ci95[1])}</small></td></tr>
+            <tr><td>Holdout</td><td>${int(pol.pick_steps)} · ${pol.series}</td><td>${pct(pol.top5.model)}</td><td>${pct(pol.top5[pol.better_baseline as "opponent_patch"])} <small>${better}</small></td><td><b>${pp(pol.lift)}</b> <small>${ppci(pol.ci95)}</small></td></tr>
+            <tr class="ood"><td>Promotion · OOD</td><td>${int(pro.pick_steps)} · ${pro.series}</td><td>${pct(pro.top5.model)}</td><td>${pct(pro.top5[pro.better_baseline as "opponent_patch"])}</td><td>${pp(pro.lift)} <small>${ppci(pro.ci95)}</small></td></tr>
           </tbody>
         </table>
         <p class="note">Same legal champion set for every method at every step: the champion universe minus Fearless locks minus everything already picked or banned. Each series weighs the same after averaging its pick steps. ${int(pol.draws)} paired series-bootstrap draws, seed ${pol.seed}.</p>
       </section>
 
       <section class="card" id="macro">
-        <h2>First Dragon by 14:00 · multiclass Brier</h2>
+        <h2>First Dragon by 14:00 · multiclass Brier${tag}</h2>
         <table>
           <thead><tr><th>Slice</th><th>Games · series</th><th>Baseline</th><th>Draft model</th><th>Reduction · 95% CI</th></tr></thead>
           <tbody>
-            <tr><td>Holdout</td><td>${mac.games} · ${mac.series}</td><td>${num(mac.brier_baseline, 4)}</td><td>${num(mac.brier_model, 4)}</td><td><b>${num(mac.delta, 4)}</b> <small>${num(mac.ci95[0], 4)} to ${num(mac.ci95[1], 4)}</small></td></tr>
-            <tr class="ood${mpro.delta < 0 ? " miss" : ""}" data-testid="promotion-row"><td>Promotion · OOD</td><td>${mpro.games} · ${mpro.series}</td><td>${num(mpro.brier_baseline, 4)}</td><td>${num(mpro.brier_model, 4)}</td><td><b>${num(mpro.delta, 4)}</b> <small>${num(mpro.ci95[0], 4)} to ${num(mpro.ci95[1], 4)}</small></td></tr>
+            <tr><td>Holdout</td><td>${mac.games} · ${mac.series}</td><td>${num(mac.brier_baseline, 4)}</td><td>${num(mac.brier_model, 4)}</td><td><b>${num(mac.delta, 4)}</b> <small>${ci(mac.ci95)}</small></td></tr>
+            <tr class="ood${mpro.delta < 0 ? " miss" : ""}" data-testid="promotion-row"><td>Promotion · OOD</td><td>${mpro.games} · ${mpro.series}</td><td>${num(mpro.brier_baseline, 4)}</td><td>${num(mpro.brier_model, 4)}</td><td><b>${num(mpro.delta, 4)}</b> <small>${ci(mpro.ci95)}</small></td></tr>
           </tbody>
         </table>
         ${promoMiss}
-        <p class="note">Brier is the sum of squared errors over blue, red and neither, averaged over games. Baseline: league/patch class prior, Elo frozen at the cutoff and each team's out-of-fold take and neither rates. The model adds three completed-draft features. Holdout class share: blue ${pct(mac.class_share.blue, 1)}, red ${pct(mac.class_share.red, 1)}, neither ${pct(mac.class_share.neither, 1)} — no held-out game reached 14:00 without a dragon, so the neither class is untested on the holdout.</p>
+        <p class="note">Brier is the sum of squared errors over blue, red and neither, averaged over games. Baseline: league/patch class prior, Elo frozen at the cutoff and each team's out-of-fold take and neither rates. The model adds three completed-draft features. Holdout class share: blue ${pct(mac.class_share.blue, 1)}, red ${pct(mac.class_share.red, 1)}, neither ${pct(mac.class_share.neither, 1)} — ${neither}</p>
       </section>
     </div>
 
     <div class="two">
       <section class="card" id="depth">
-        <h2>Series depth on the holdout</h2>
+        <h2>Series depth on the holdout${tag}</h2>
         ${bars(
           depth.map((n, i) => ({ label: `Reached Game ${i + 1}`, value: n, hot: (i === 3 && n < d.bo5_depth.bar_g4) || (i === 4 && n < d.bo5_depth.bar_g5), note: i === 3 ? `bar ${d.bo5_depth.bar_g4}` : i === 4 ? `bar ${d.bo5_depth.bar_g5}` : undefined })),
           depth[0],
           (x) => int(x),
         )}
-        <p class="note">${depth[3]} held-out contiguous scored series reached Game 4 (bar: ${d.bo5_depth.bar_g4}); ${depth[4]} reached Game 5 (bar: ${d.bo5_depth.bar_g5}). Counted from actual game numbers on clean, scored holdout games, not simulated, and not a count of every deep series in the pack. Late-series prep on the home page is a modeled scenario on invented teams, never a claim about these series.</p>
+        <p class="note">${depth[3]} held-out contiguous scored series reached Game 4 (bar: ${d.bo5_depth.bar_g4}); ${depth[4]} reached Game 5 (bar: ${d.bo5_depth.bar_g5}). These are counted from ${real ? "observed" : "generated"} game records, not extrapolated: actual game numbers on clean, scored holdout games, and not a count of every deep series in the pack. Late-series prep on the home page is a modeled scenario on invented teams, never a claim about these series.</p>
       </section>
 
       <section class="card" id="gold">
-        <h2>14-minute earned gold</h2>
+        <h2>14-minute earned gold${tag}</h2>
         <div class="bigstat"><b>${pct(d.gold_14m.fresh_same_clock_rate, 0)}</b><span>${int(d.gold_14m.fresh)} of ${int(d.gold_14m.eligible)} held-out games have a fresh (≤ 30 s), same-clock observation for both teams at 14:00</span></div>
         <dl class="facts">
           <div><dt>Field</dt><dd><code>${esc(d.gold_14m.field)}</code> · cumulative earned gold, verified monotone, never wallet gold</dd></div>
@@ -270,7 +296,7 @@ export function scorecardHtml(d: Scorecard): string {
     </div>
 
     <section class="card" id="gates">
-      <h2>All ${gates.length} gates</h2>
+      <h2>All ${gates.length} gates${tag}</h2>
       <table class="gates">
         <thead><tr><th>Gate</th><th>Result</th><th>Bar</th><th></th></tr></thead>
         <tbody>${gates.map((g) => `<tr class="${g.pass ? "" : "fail"}"><td>${esc(g.label)}</td><td>${gateValue(g.id, g.value)}</td><td>${gateBar(g.id, g.threshold)}</td><td><span class="pill ${g.pass ? "ok" : "no"}">${g.pass ? "Pass" : "Miss"}</span></td></tr>`).join("")}</tbody>
@@ -301,7 +327,7 @@ export function scorecardHtml(d: Scorecard): string {
           <li>Counts bucketed ${d.release_floor.n_bucket} wide, rates in ${d.release_floor.rate_band_pp}-point bands, intervals rounded outwards.</li>
           <li>No exact numerators, overlapping cuts, per-match rows, team or player names, trained weights or shrinkage values on any surface.</li>
           <li>The public war room runs on invented teams and separately fitted synthetic parameters. Zero GRID-trained weights ship to the browser.</li>
-          <li>Exact late-series receipts exist only on your own machine: <code>uv run --offline wargraph local --pack &lt;path&gt;</code>, loopback only.</li>
+          <li>Exact late-series receipts exist only on your own machine: <code>uv --directory engine run --offline wargraph local --pack &lt;path&gt;</code>, loopback only.</li>
           <li>Rounding is not differential privacy. These are engineering floors, not licence terms.</li>
         </ul>
       </section>
@@ -310,9 +336,9 @@ export function scorecardHtml(d: Scorecard): string {
     <section class="card" id="method">
       <h2>Method and limits</h2>
       <div class="cols">
-        <div><h3>Opponent policy</h3><p>A six-feature conditional logit fitted on dev picks with tables from 2025: both baseline log-probabilities, roster need from each player's champion pool, same-team pairing and counter-pairing against picks already shown. No roles assumed, no future bans or picks. Compared against the better of two shrunk frequency baselines tuned on dev.</p></div>
+        <div><h3>Opponent policy</h3><p>A six-feature conditional logit fitted on dev picks with tables from ${d.split.train_season}: both baseline log-probabilities, roster need from each player's champion pool, same-team pairing and counter-pairing against picks already shown. No roles assumed, no future bans or picks. Compared against the better of two shrunk frequency baselines tuned on dev.</p></div>
         <div><h3>First Dragon model</h3><p>Three-class multinomial logistic. Champion and team effects are out-of-fold on pre-cutoff data and frozen for the holdout. The label is the side of the first unreversed dragon at game clock ≤ 14:00, with neither as its own class. Atakhan is never assumed.</p></div>
-        <div><h3>What this does not claim</h3><p>A draft does not cause a dragon or a gold swing because an estimate moved. Cohorts are descriptive. Promotion is out of distribution and reported, not gated. First Selection holders are unknown for ${d.first_selection_unknown} held-out games and those stay unknown.</p></div>
+        <div><h3>What this does not claim</h3><p>A draft does not cause a dragon or a gold swing because an estimate moved. Cohorts are descriptive. Promotion is out of distribution and reported, not gated. First Selection holder is unknown for ${d.first_selection_unknown} held-out games — a Game 1 has no earlier loser to hand it to — and those stay unknown.</p></div>
       </div>
     </section>
   `;

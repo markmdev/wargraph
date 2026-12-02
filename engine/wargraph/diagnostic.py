@@ -13,10 +13,11 @@ from pathlib import Path
 
 import numpy as np
 
+from .draft import rules_for
 from .feed import parse_series
 from .fixtures import run_fixture_suite
 from .games import CLASSES, GameData, assemble
-from .index import CUTOFF, EXPECTED_SERIES, load_index
+from .index import load_index
 from .macro import fit_macro, score_macro
 from .policy import TOP_K, equal_series, fit_policy, score_policy, series_accuracy, top_k, universe_of
 from .release import Unit, release_arms, round_outwards
@@ -266,14 +267,14 @@ def analyse(pack: Path) -> Analysis:
     holdout = [g for g in games if g.split == "holdout"]
     scored_holdout = [g for g in holdout if g.scored]
     promotion = [g for g in games if g.split == "promotion" and g.scored]
-    lcs_series = {g.series_id for g in scored_holdout if g.entry.league == "lcs"}
+    lcs_series = {g.series_id for g in scored_holdout if g.entry.league == index.protocol.focus_league}
 
     universe = universe_of(pre_train + pre_dev, index.names_by_id)
     modeled = len(pre_train) >= MIN_FIT["train"] and len(pre_dev) >= MIN_FIT["dev"]
     policy = fit_policy(pre_train, pre_dev, universe) if modeled else None
     macro = fit_macro(pre_train, pre_dev) if modeled else None
     freeze_hash = hashlib.sha256(json.dumps({
-        "selection": index.selection_hash, "cutoff": CUTOFF, "universe": len(universe),
+        "selection": index.selection_hash, "cutoff": index.protocol.cutoff, "universe": len(universe),
         "policy": policy.fingerprint() if policy else None, "macro": macro.fingerprint() if macro else None,
         "formats": sorted(asm.format_by_event.items())}, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -294,6 +295,7 @@ def run(pack: Path, out: Path, mode: str) -> dict:
     before = dir_bytes(out)
     a = analyse(pack)
     index, feeds, asm, games, splits = a.index, a.feeds, a.asm, a.games, a.splits
+    protocol = index.protocol
     canonical, labelled, scored_holdout, lcs_series = a.canonical, a.labelled, a.scored_holdout, a.lcs_series
     universe, modeled, policy, macro, freeze_hash = a.universe, a.modeled, a.policy, a.macro, a.freeze_hash
     depth, deep_series, holdout = a.depth, a.deep_series, a.holdout
@@ -332,7 +334,8 @@ def run(pack: Path, out: Path, mode: str) -> dict:
     disk = (dir_bytes(out) - before) / GIB
 
     gates = {
-        "series_attempted": gate(len(index.series), EXPECTED_SERIES, len(index.series) == EXPECTED_SERIES and len(feeds) == len(index.series)),
+        "series_attempted": gate(len(index.series), protocol.expected_series,
+                                 len(index.series) == protocol.expected_series and len(feeds) == len(index.series)),
         "canonical_draft_rate": gate(rate(canonical, asm.candidates), BARS["canonical_draft"],
                                      asm.candidates > 0 and canonical / asm.candidates >= BARS["canonical_draft"]),
         "dragon_label_rate": gate(rate(labelled, asm.candidates), BARS["dragon_label"],
@@ -379,9 +382,8 @@ def run(pack: Path, out: Path, mode: str) -> dict:
         "verdict": verdict,
         "freeze_hash": freeze_hash,
         "selection_hash": index.selection_hash,
-        "split": {"cutoff_utc": "2026_03_27", "series": dict(splits),
-                  "holdout_definition": "lec_spring_2026_and_lcs_split_2_3_2026",
-                  "promotion": "lcs_promotion_2026_reported_separately"},
+        "split": {"cutoff_utc": protocol.cutoff_day.replace("-", "_"), "series": dict(splits),
+                  "holdout_definition": protocol.holdout_definition, "promotion": protocol.promotion_definition},
         "gates": gates,
         "ingest": {"candidate_finished_games": asm.candidates, "canonical_drafts": canonical, "labelled_games": labelled,
                    "draft_rejections": dict(sorted(asm.reasons.items())),
@@ -390,7 +392,8 @@ def run(pack: Path, out: Path, mode: str) -> dict:
                    "counters": {key_name(k): asm.counters.get(k, 0) for k in REPORTED_COUNTERS}},
         "rules": {"fearless_events_by_season": {k: dict(v) for k, v in seasons.items()},
                   "patches_per_split": {k: len(v) for k, v in patches.items()},
-                  "first_pick_rule": {"season_2025": "blue_first", "season_2026": "first_selection_side_or_order"},
+                  "first_pick_rule": {f"season_{season}": "first_selection_side_or_order" if rules_for(era).first_selection
+                                      else "blue_first" for season, era in protocol.eras.items()},
                   "first_selection_holdout": dict(sorted(choices.items())),
                   "atakhan_assumed": False},
         "policy": {**pol, **policy_extra},

@@ -67,7 +67,14 @@ export const scorecard = obj({
   failed_gates: arr(str),
   freeze_hash: hash,
   selection_hash: hash,
-  split: obj({ cutoff: str, series: obj({ train: int, dev: int, holdout: int, promotion: int }), holdout: str, promotion: str }),
+  split: obj({
+    cutoff: str,
+    train_season: int,
+    series: obj({ train: int, dev: int, holdout: int, promotion: int }),
+    holdout: str,
+    promotion: str,
+    promotion_name: str,
+  }),
   ingest: obj({
     series_attempted: int,
     candidate_finished_games: int,

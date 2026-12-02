@@ -10,33 +10,33 @@ from pathlib import Path
 
 import zstandard
 
-from .draft import DRAFT_ORDER, FIRST
+from .draft import DRAFT_ORDER, FIRST, rules_for
+from .index import INVENTED, SYNTHETIC_MARKER
 
 SEED = 20261202
+ERAS = {2025: 2025, 2026: 2026, **INVENTED.eras}
 ROLES = ("top", "jungle", "mid", "bot", "support")
 EVENTS = (
-    ("LCK - LCK Cup 2025", 38, "2025-01-15", "2025-02-23", "lck", (0.05, 0.75, 0.20)),
-    ("LEC - Winter 2025", 59, "2025-01-18", "2025-03-02", "lec", (0.80, 0.10, 0.10)),
-    ("LTA South - Split 1 2025", 12, "2025-01-25", "2025-02-09", "ltas", (0.0, 0.8, 0.2)),
-    ("LTA North - Split 1 2025", 12, "2025-01-25", "2025-02-10", "ltan", (0.0, 0.8, 0.2)),
-    ("LTA Cross-Conference - Split 1 2025", 7, "2025-02-15", "2025-02-23", "cross", (0.0, 0.6, 0.4)),
-    ("LEC - Spring 2025", 54, "2025-03-29", "2025-06-08", "lec", (0.0, 0.75, 0.25)),
-    ("LCK - Split 2 2025", 97, "2025-04-02", "2025-06-15", "lck", (0.0, 0.85, 0.15)),
-    ("LTA South - Split 2 2025", 52, "2025-04-05", "2025-06-15", "ltas", (0.3, 0.6, 0.1)),
-    ("LTA North - Split 2 2025", 52, "2025-04-05", "2025-06-15", "ltan", (0.3, 0.6, 0.1)),
-    ("LCK - Split 3 2025", 75, "2025-07-23", "2025-09-28", "lck", (0.0, 0.7, 0.3)),
-    ("LTA South - Split 3 2025", 22, "2025-07-26", "2025-09-07", "ltas", (0.0, 0.6, 0.4)),
-    ("LTA North - Split 3 2025", 22, "2025-07-26", "2025-09-07", "ltan", (0.0, 0.6, 0.4)),
-    ("LEC - Summer 2025", 30, "2025-08-02", "2025-09-28", "lec", (0.0, 0.6, 0.4)),
-    ("LTA Cross-Conference - Regional Championship 2025", 6, "2025-09-13", "2025-09-28", "cross", (0.0, 0.0, 1.0)),
-    ("LEC - LEC Versus 2026", 79, "2026-01-17", "2026-03-01", "lec", (0.75, 0.15, 0.10)),
-    ("LCS - Split 1 2026", 21, "2026-01-24", "2026-03-01", "ltan", (0.0, 0.6, 0.4)),
-    ("LEC - Spring 2026", 53, "2026-03-28", "2026-06-07", "lec", (0.0, 0.7, 0.3)),
-    ("LCS - Split 2 2026", 36, "2026-04-04", "2026-06-14", "ltan", (0.0, 0.6, 0.4)),
-    ("LCS - Split 3 2026", 11, "2026-07-26", "2026-10-03", "ltan", (0.0, 0.2, 0.8)),
-    ("LCS - Promotion 2026", 7, "2026-10-05", "2026-10-12", "ltan", (0.0, 0.3, 0.7)),
+    ("Corsair Cup 2028", 30, "2028-01-15", "2028-02-23", "corsair", (0.05, 0.75, 0.20)),
+    ("Apex Winter 2028", 45, "2028-01-18", "2028-03-02", "apex", (0.80, 0.10, 0.10)),
+    ("Tidal Split 1 2028", 18, "2028-01-25", "2028-02-10", "tidal", (0.0, 0.8, 0.2)),
+    ("Crossroads Invitational 2028", 6, "2028-02-15", "2028-02-23", "cross", (0.0, 0.6, 0.4)),
+    ("Apex Spring 2028", 44, "2028-03-29", "2028-06-08", "apex", (0.0, 0.75, 0.25)),
+    ("Corsair Split 2 2028", 78, "2028-04-02", "2028-06-15", "corsair", (0.0, 0.85, 0.15)),
+    ("Tidal Split 2 2028", 60, "2028-04-05", "2028-06-15", "tidal", (0.3, 0.6, 0.1)),
+    ("Meridian Split 2028", 40, "2028-04-05", "2028-06-15", "meridian", (0.3, 0.6, 0.1)),
+    ("Corsair Split 3 2028", 55, "2028-07-23", "2028-09-28", "corsair", (0.0, 0.7, 0.3)),
+    ("Tidal Split 3 2028", 20, "2028-07-26", "2028-09-07", "tidal", (0.0, 0.6, 0.4)),
+    ("Apex Summer 2028", 24, "2028-08-02", "2028-09-28", "apex", (0.0, 0.6, 0.4)),
+    ("Apex Winter 2029", 62, "2029-01-13", "2029-02-25", "apex", (0.75, 0.15, 0.10)),
+    ("Meridian Opening 2029", 18, "2029-01-20", "2029-02-25", "meridian", (0.0, 0.6, 0.4)),
+    ("Apex Spring 2029", 60, "2029-03-31", "2029-06-10", "apex", (0.0, 0.7, 0.3)),
+    ("Meridian Split 2029", 30, "2029-04-07", "2029-09-29", "meridian", (0.0, 0.45, 0.55)),
+    ("Meridian Promotion 2029", 10, "2029-10-04", "2029-10-11", "meridian", (0.0, 0.3, 0.7)),
 )
-STANDARD_DRAFT_EVENTS = ("LTA Cross-Conference - Split 1 2025",)
+LEAGUE_TEAMS = (("corsair", 10), ("apex", 10), ("meridian", 8), ("tidal", 8))
+CROSS_LEAGUES = ("meridian", "tidal")
+STANDARD_DRAFT_EVENTS = ("Crossroads Invitational 2028",)
 SYLLABLES = ("zqx", "vor", "ael", "thy", "mor", "kai", "sel", "dru", "nyx", "oph", "rak", "lum", "vex", "ith", "gar",
              "sol", "eon", "qua", "brin", "tor")
 
@@ -91,7 +91,7 @@ def build_world(rng: random.Random) -> World:
     by_role = {r: [c for c in champions if c.role == r] for r in ROLES}
     teams = {}
     pid = 7_300_000
-    for league, count in (("lck", 10), ("lec", 10), ("ltan", 8), ("ltas", 8)):
+    for league, count in LEAGUE_TEAMS:
         for k in range(count):
             tid = str(4_810_000 + len(teams) * 13)
             players = []
@@ -101,10 +101,10 @@ def build_world(rng: random.Random) -> World:
                 favourites = rng.sample(options, 7)
                 pool = {c.cid: w for c, w in zip(favourites, (6.0, 4.5, 3.5, 2.5, 1.8, 1.2, 0.8))}
                 players.append(Player(str(pid), f"Zqxplayer{pid}", role, pool))
-            teams[tid] = Team(tid, f"Zqx {league.upper()} Owls {k}", league, rng.gauss(0.0, 0.7), players,
+            teams[tid] = Team(tid, f"Zqx {league.capitalize()} Owls {k}", league, rng.gauss(0.0, 0.7), players,
                               [c.cid for c in rng.sample(champions, 12)])
     meta = {}
-    for season in (2025, 2026):
+    for season in (2025, 2026, *INVENTED.eras):
         for patch in range(1, 25):
             meta[(season, patch)] = {c.cid: math.exp(rng.gauss(0.0, 0.45)) for c in champions}
     return World(champions, by_role, teams, meta)
@@ -251,7 +251,7 @@ def plan_series(rng: random.Random, world: World, sid: str, event: str, league: 
     while max(wins.values()) < needed:
         number += 1
         red = away if blue == home else home
-        if season == 2025:
+        if not rules_for(ERAS[season]).first_selection:
             first = blue
         else:
             first = blue if rng.random() < 0.45 else red
@@ -515,30 +515,30 @@ def plant(rng: random.Random, plans: list[SeriesPlan], world: World):
             if i % every == 0:
                 plan.variant.add(layout)
     by_event = lambda prefix: [p for p in plans if p.event.startswith(prefix)]
-    versus = by_event("LEC - LEC Versus 2026")
+    versus = by_event("Apex Winter 2029")
     versus[3].games[0].variant.add("missing_draft")
     versus[9].games[0].variant.add("missing_draft")
     versus[14].games[-1].variant.add("swapped_bans")
     versus[20].games[0].variant.add("nineteen_actions")
-    lcs1 = by_event("LCS - Split 1 2026")
+    lcs1 = by_event("Meridian Opening 2029")
     final = lcs1[-1]
     late = final.games[min(3, len(final.games) - 1)]
     late.variant.add("keeps_discarded_lobby")
     late.discarded = reversed_lobby(late)
-    remade = by_event("LEC - Spring 2026")[5].games[0]
+    remade = by_event("Apex Spring 2029")[5].games[0]
     remade.variant.add("remade_lobby")
     remade.discarded = reversed_lobby(remade)
-    for p in by_event("LCS - Split 2 2026")[:3]:
+    for p in by_event("Meridian Split 2029")[:3]:
         p.games[0].variant.add("dragon_without_clock")
-    for p in by_event("LEC - Spring 2026")[10:12]:
+    for p in by_event("Apex Spring 2029")[10:12]:
         p.games[0].variant.add("reversed_dragon")
-    by_event("LCK - Split 2 2025")[4].games[0].variant.add("rolled_back_attempt")
-    reset = by_event("LTA North - Split 2 2025")[6]
+    by_event("Corsair Split 2 2028")[4].games[0].variant.add("rolled_back_attempt")
+    reset = by_event("Tidal Split 2 2028")[6]
     reset.games[0].variant.add("sequence_reset")
-    lcs_one = by_event("LCS - Split 1 2026")[0]
+    lcs_one = by_event("Meridian Opening 2029")[0]
     lcs_one.variant.add("second_invalid_session")
-    by_event("LEC - Winter 2025")[2].variant.add("duplicate_replay")
-    by_event("LTA South - Split 2 2025")[1].valid = False
+    by_event("Apex Winter 2028")[2].variant.add("duplicate_replay")
+    by_event("Tidal Split 1 2028")[1].valid = False
 
 
 def reversed_lobby(game: GamePlan) -> list:
@@ -550,7 +550,7 @@ def build_pack(root: Path, seed: int = SEED, dragon_signal: bool = True) -> Synt
     world = build_world(rng)
     plans = []
     sid = 2_710_000
-    leagues = {"lck": [], "lec": [], "ltan": [], "ltas": []}
+    leagues = {league: [] for league, _ in LEAGUE_TEAMS}
     for tid, team in world.teams.items():
         leagues[team.league].append(tid)
     for event, count, first, last, league, mix in EVENTS:
@@ -560,7 +560,7 @@ def build_pack(root: Path, seed: int = SEED, dragon_signal: bool = True) -> Synt
         for i in range(count):
             sid += 37
             scheduled = d0 + timedelta(seconds=span * i / max(1, count - 1)) + timedelta(hours=(i % 3) * 3)
-            pool = leagues["ltan"] + leagues["ltas"] if league == "cross" else leagues[league]
+            pool = [t for name in CROSS_LEAGUES for t in leagues[name]] if league == "cross" else leagues[league]
             home, away = rng.sample(pool, 2)
             best_of = best_of_for(rng, mix, i / count)
             plans.append(plan_series(rng, world, str(sid), event, league, scheduled, best_of, home, away, dragon_signal))
@@ -601,4 +601,6 @@ def build_pack(root: Path, seed: int = SEED, dragon_signal: bool = True) -> Synt
         writer.writeheader()
         for c in world.champions:
             writer.writerow({"title": "lol", "character_id": c.cid, "name": c.name, "games_played": 0})
+    (root / SYNTHETIC_MARKER).write_text(json.dumps({"generator": "wargraph synthetic", "protocol": INVENTED.name,
+                                                     "seed": seed, "note": "Invented teams, champions and games."}) + "\n")
     return SyntheticPack(root, world, plans, feeds)

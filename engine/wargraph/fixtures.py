@@ -20,13 +20,13 @@ class Lab:
         self.world = build_world(self.rng)
         self.names = {c.cid: c.name.lower() for c in self.world.champions}
         self.role = {c.cid: c.role for c in self.world.champions}
-        self.teams = sorted(t for t, team in self.world.teams.items() if team.league == "lec")[:2]
+        self.teams = sorted(t for t, team in self.world.teams.items() if team.league == "apex")[:2]
 
     def plan(self, season: int = 2026, best_of: int = 5, seed: int = 1):
         rng = random.Random(seed)
         when = datetime(season, 5, 10, 17, tzinfo=timezone.utc)
-        event = "LEC - Spring 2026" if season == 2026 else "LEC - Spring 2025"
-        return plan_series(rng, self.world, f"91{seed:05d}", event, "lec", when, best_of, *self.teams)
+        event = f"Apex Spring {season}"
+        return plan_series(rng, self.world, f"91{seed:05d}", event, "apex", when, best_of, *self.teams)
 
     def parse(self, plan, mutate=None):
         lines = FeedWriter(plan, self.world, random.Random(5)).write()

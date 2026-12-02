@@ -8,7 +8,8 @@ from .fixtures import CASES
 
 ENUM_STRINGS = frozenset({
     "GO", "NO-GO", "BLOCKED", "pack", "synthetic", "wargraph-day1-diagnostic", "2026_03_27",
-    "lec_spring_2026_and_lcs_split_2_3_2026", "lcs_promotion_2026_reported_separately", "holdout", "promotion",
+    "lec_spring_2026_and_lcs_split_2_3_2026", "lcs_promotion_2026_reported_separately", "2029_03_24",
+    "apex_spring_2029_and_meridian_split_2029", "meridian_promotion_2029_reported_separately", "holdout", "promotion",
     "league_patch", "opponent_patch", "blue_first", "first_selection_side_or_order", "blue_takes_first_dragon_by_14",
     "released", "local_only", "qualifies", "omitted", "none", "multiclass_sum_of_squares_blue_red_neither",
     "fearless", "standard", "not_fitted",

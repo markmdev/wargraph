@@ -2,40 +2,42 @@
   "provenance": "synthetic",
   "verdict": "GO",
   "failed_gates": [],
-  "freeze_hash": "b30ef91ee16c6981",
-  "selection_hash": "23e9b3d898d01905",
+  "freeze_hash": "51685ed6a048c899",
+  "selection_hash": "a3ff9f386ff3f1df",
   "split": {
-    "cutoff": "2026-03-27",
+    "cutoff": "2029-03-24",
+    "train_season": 2028,
     "series": {
-      "train": 538,
-      "dev": 100,
-      "holdout": 100,
-      "promotion": 7
+      "train": 420,
+      "dev": 80,
+      "holdout": 90,
+      "promotion": 10
     },
-    "holdout": "LEC Spring 2026 + LCS Splits 2–3 2026",
-    "promotion": "LCS Promotion 2026, scored separately and never gated"
+    "holdout": "Apex Spring 2029 + Meridian Split 2029 (invented)",
+    "promotion": "Meridian Promotion 2029, scored separately and never gated",
+    "promotion_name": "Meridian Promotion 2029"
   },
   "ingest": {
-    "series_attempted": 745,
-    "candidate_finished_games": 1849,
-    "canonical_drafts": 1843,
-    "canonical_draft_rate": 0.9968,
+    "series_attempted": 600,
+    "candidate_finished_games": 1474,
+    "canonical_drafts": 1468,
+    "canonical_draft_rate": 0.9959,
     "dragon_label_rate": 1.0,
     "draft_rejections": {
-      "locks_unknown": 2,
+      "locks_unknown": 1,
       "missing_draft": 2,
       "sequence_reset": 1,
       "stream_mismatch": 3
     },
     "label_resolution": {
-      "dragon_by_cut": 1682,
-      "first_dragon_after_cut": 144,
+      "dragon_by_cut": 1347,
+      "first_dragon_after_cut": 104,
       "no_dragon_by_cut": 23
     },
-    "roster_verified_drafts": 1844,
+    "roster_verified_drafts": 1469,
     "accepted_illegal": 0,
     "wall_seconds": 2,
-    "peak_rss_gib": 1.284,
+    "peak_rss_gib": 1.084,
     "disk_gib": 0.0,
     "workers": 6
   },
@@ -43,14 +45,14 @@
     {
       "id": "series_attempted",
       "label": "Series attempted",
-      "value": 745,
-      "threshold": 745,
+      "value": 600,
+      "threshold": 600,
       "pass": true
     },
     {
       "id": "canonical_draft_rate",
       "label": "Finished games with a reconciled canonical draft",
-      "value": 0.9968,
+      "value": 0.9959,
       "threshold": 0.95,
       "pass": true
     },
@@ -64,27 +66,27 @@
     {
       "id": "holdout_scored_games",
       "label": "Held-out games fully scored",
-      "value": 291,
+      "value": 267,
       "threshold": 180,
       "pass": true
     },
     {
       "id": "holdout_scored_series",
       "label": "Held-out series fully scored",
-      "value": 100,
+      "value": 90,
       "threshold": 60,
       "pass": true
     },
     {
       "id": "holdout_lcs_series",
-      "label": "Held-out LCS series",
-      "value": 47,
+      "label": "Held-out Meridian series",
+      "value": 30,
       "threshold": 20,
       "pass": true
     },
     {
       "id": "zero_accepted_illegal_drafts",
-      "label": "Illegal drafts accepted (historical and generated)",
+      "label": "Illegal drafts accepted (recorded and generated)",
       "value": 0,
       "threshold": 0,
       "pass": true
@@ -106,35 +108,35 @@
     {
       "id": "policy_top5_lift",
       "label": "Opponent Top-5 pick lift over the better baseline",
-      "value": 0.205,
+      "value": 0.2013,
       "threshold": 0.05,
       "pass": true
     },
     {
       "id": "policy_lift_ci_low_above_zero",
       "label": "Top-5 lift, 95% lower bound",
-      "value": 0.1888,
+      "value": 0.18542,
       "threshold": 0,
       "pass": true
     },
     {
       "id": "macro_brier_delta",
       "label": "First Dragon by 14:00 multiclass Brier reduction",
-      "value": 0.14799,
+      "value": 0.17714,
       "threshold": 0.01,
       "pass": true
     },
     {
       "id": "macro_delta_ci_low_above_zero",
       "label": "Brier reduction, 95% lower bound",
-      "value": 0.09588,
+      "value": 0.13812,
       "threshold": 0,
       "pass": true
     },
     {
       "id": "bo5_reach_game_4",
       "label": "Held-out Bo5 series reaching Game 4",
-      "value": 23,
+      "value": 20,
       "threshold": 12,
       "pass": true
     },
@@ -162,50 +164,50 @@
     {
       "id": "peak_rss_gib",
       "label": "Peak memory (GiB)",
-      "value": 1.284,
+      "value": 1.084,
       "threshold": 6.0,
       "pass": true
     },
     {
       "id": "wall_minutes",
-      "label": "Wall time (minutes)",
+      "label": "Wall time (seconds)",
       "value": 0.03,
       "threshold": 30.0,
       "pass": true
     }
   ],
-  "first_selection_unknown": 100,
+  "first_selection_unknown": 90,
   "policy": {
     "holdout": {
-      "pick_steps": 2910,
-      "series": 100,
+      "pick_steps": 2670,
+      "series": 90,
       "top5": {
-        "model": 0.61,
-        "league_patch": 0.1218,
-        "opponent_patch": 0.405
+        "model": 0.5936,
+        "league_patch": 0.1257,
+        "opponent_patch": 0.3923
       },
       "better_baseline": "opponent_patch",
-      "lift": 0.205,
+      "lift": 0.2013,
       "ci95": [
-        0.1888,
-        0.22185
+        0.18542,
+        0.21645
       ],
       "draws": 2000,
       "seed": 20261202
     },
     "promotion": {
-      "pick_steps": 230,
-      "series": 7,
+      "pick_steps": 320,
+      "series": 10,
       "top5": {
-        "model": 0.6448,
-        "league_patch": 0.0926,
-        "opponent_patch": 0.4726
+        "model": 0.5292,
+        "league_patch": 0.115,
+        "opponent_patch": 0.3192
       },
       "better_baseline": "opponent_patch",
-      "lift": 0.1721,
+      "lift": 0.21,
       "ci95": [
-        0.11333,
-        0.23357
+        0.17667,
+        0.24667
       ],
       "draws": 2000,
       "seed": 20261202
@@ -213,41 +215,41 @@
   },
   "macro": {
     "holdout": {
-      "games": 291,
-      "series": 100,
-      "brier_baseline": 0.53436,
-      "brier_model": 0.38637,
-      "delta": 0.14799,
+      "games": 267,
+      "series": 90,
+      "brier_baseline": 0.56039,
+      "brier_model": 0.38325,
+      "delta": 0.17714,
       "ci95": [
-        0.09588,
-        0.20047
+        0.13812,
+        0.21471
       ],
       "class_share": {
-        "blue": 0.416,
-        "red": 0.498,
-        "neither": 0.086
+        "blue": 0.476,
+        "red": 0.431,
+        "neither": 0.094
       }
     },
     "promotion": {
-      "games": 23,
-      "series": 7,
-      "brier_baseline": 0.60619,
-      "brier_model": 0.38549,
-      "delta": 0.2207,
+      "games": 32,
+      "series": 10,
+      "brier_baseline": 0.66595,
+      "brier_model": 0.42479,
+      "delta": 0.24116,
       "ci95": [
-        0.11441,
-        0.32978
+        0.17815,
+        0.31899
       ],
       "class_share": {
-        "blue": 0.522,
-        "red": 0.391,
-        "neither": 0.087
+        "blue": 0.438,
+        "red": 0.406,
+        "neither": 0.156
       }
     }
   },
   "gold_14m": {
-    "eligible": 291,
-    "fresh": 291,
+    "eligible": 267,
+    "fresh": 267,
     "fresh_same_clock_rate": 1.0,
     "threshold": 0.9,
     "field": "player_totalmoneyearned",
@@ -255,17 +257,17 @@
   },
   "bo5_depth": {
     "reaching": [
-      100,
-      100,
-      61,
-      23,
+      90,
+      90,
+      60,
+      20,
       7
     ],
     "ending": [
       0,
-      39,
-      38,
-      16,
+      30,
+      40,
+      13,
       7
     ],
     "bar_g4": 12,

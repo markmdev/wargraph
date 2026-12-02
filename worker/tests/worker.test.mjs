@@ -130,6 +130,8 @@ test("a signed-in judge sees the real scorecard led by the gate line, then the s
   for (const id of CARD_IDS) assert.ok(page.body.includes(`data-card="${id}"`), id);
   assert.ok(CANARIES.every((c) => page.body.includes(c)));
   assert.ok(page.body.includes("CANARY-HOLDOUT") && page.body.includes('data-testid="promotion-row"'));
+  assert.ok(!/undefined|NaN/.test(page.body), "every scorecard field the renderer reads survives the KV projection");
+  assert.ok(page.body.includes(`train · ${synthetic.split.train_season}`));
   assert.ok(page.body.includes('method="post" action="/verified/logout"'));
   const api = await call("/api/verified/cards", { headers: judge });
   assert.deepEqual(JSON.parse(api.body).cards.map((c) => c.id), CARD_IDS);
@@ -276,6 +278,13 @@ test("the public build ships only the synthetic demo scorecard and no licensed o
       const markers = privateMarkers(privateFile);
       assert.ok(markers.length > 10);
       assert.deepEqual(markers.filter((m) => text.includes(m)), []);
+      const real = JSON.parse(fs.readFileSync(privateFile, "utf8")).scorecard;
+      for (const [name, count] of Object.entries(real.split.series)) {
+        assert.notEqual(synthetic.split.series[name], count, `synthetic ${name} split size mirrors the licensed index`);
+        assert.doesNotMatch(text, new RegExp(`${name}:${count}\\b`), `licensed ${name} split size in dist`);
+      }
+      assert.notEqual(synthetic.ingest.series_attempted, real.ingest.series_attempted);
+      for (const label of [real.split.holdout, real.split.promotion_name, real.split.cutoff]) assert.ok(!text.includes(label), label);
     }
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
