@@ -1,0 +1,11 @@
+*.zst
+*.jsonl
+private/
+out/
+verified_cards.json
+gate_summary.json
+evidence.json
+*.private.json
+.dev.vars
+.wrangler/
+web/proof/

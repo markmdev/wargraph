@@ -1,0 +1,340 @@
+{
+  "provenance": "synthetic",
+  "verdict": "GO",
+  "failed_gates": [],
+  "freeze_hash": "b30ef91ee16c6981",
+  "selection_hash": "23e9b3d898d01905",
+  "split": {
+    "cutoff": "2026-03-27",
+    "series": {
+      "train": 538,
+      "dev": 100,
+      "holdout": 100,
+      "promotion": 7
+    },
+    "holdout": "LEC Spring 2026 + LCS Splits 2–3 2026",
+    "promotion": "LCS Promotion 2026, scored separately and never gated"
+  },
+  "ingest": {
+    "series_attempted": 745,
+    "candidate_finished_games": 1849,
+    "canonical_drafts": 1843,
+    "canonical_draft_rate": 0.9968,
+    "dragon_label_rate": 1.0,
+    "draft_rejections": {
+      "locks_unknown": 2,
+      "missing_draft": 2,
+      "sequence_reset": 1,
+      "stream_mismatch": 3
+    },
+    "label_resolution": {
+      "dragon_by_cut": 1682,
+      "first_dragon_after_cut": 144,
+      "no_dragon_by_cut": 23
+    },
+    "roster_verified_drafts": 1844,
+    "accepted_illegal": 0,
+    "wall_seconds": 2,
+    "peak_rss_gib": 1.284,
+    "disk_gib": 0.0,
+    "workers": 6
+  },
+  "gates": [
+    {
+      "id": "series_attempted",
+      "label": "Series attempted",
+      "value": 745,
+      "threshold": 745,
+      "pass": true
+    },
+    {
+      "id": "canonical_draft_rate",
+      "label": "Finished games with a reconciled canonical draft",
+      "value": 0.9968,
+      "threshold": 0.95,
+      "pass": true
+    },
+    {
+      "id": "dragon_label_rate",
+      "label": "Finished games with a resolved first-dragon-by-14 label",
+      "value": 1.0,
+      "threshold": 0.9,
+      "pass": true
+    },
+    {
+      "id": "holdout_scored_games",
+      "label": "Held-out games fully scored",
+      "value": 291,
+      "threshold": 180,
+      "pass": true
+    },
+    {
+      "id": "holdout_scored_series",
+      "label": "Held-out series fully scored",
+      "value": 100,
+      "threshold": 60,
+      "pass": true
+    },
+    {
+      "id": "holdout_lcs_series",
+      "label": "Held-out LCS series",
+      "value": 47,
+      "threshold": 20,
+      "pass": true
+    },
+    {
+      "id": "zero_accepted_illegal_drafts",
+      "label": "Illegal drafts accepted (historical and generated)",
+      "value": 0,
+      "threshold": 0,
+      "pass": true
+    },
+    {
+      "id": "fixtures_all_pass",
+      "label": "Corruption fixtures passed",
+      "value": 25,
+      "threshold": 25,
+      "pass": true
+    },
+    {
+      "id": "models_fitted",
+      "label": "Models fitted on pre-cutoff data",
+      "value": true,
+      "threshold": true,
+      "pass": true
+    },
+    {
+      "id": "policy_top5_lift",
+      "label": "Opponent Top-5 pick lift over the better baseline",
+      "value": 0.205,
+      "threshold": 0.05,
+      "pass": true
+    },
+    {
+      "id": "policy_lift_ci_low_above_zero",
+      "label": "Top-5 lift, 95% lower bound",
+      "value": 0.1888,
+      "threshold": 0,
+      "pass": true
+    },
+    {
+      "id": "macro_brier_delta",
+      "label": "First Dragon by 14:00 multiclass Brier reduction",
+      "value": 0.14799,
+      "threshold": 0.01,
+      "pass": true
+    },
+    {
+      "id": "macro_delta_ci_low_above_zero",
+      "label": "Brier reduction, 95% lower bound",
+      "value": 0.09588,
+      "threshold": 0,
+      "pass": true
+    },
+    {
+      "id": "bo5_reach_game_4",
+      "label": "Held-out Bo5 series reaching Game 4",
+      "value": 23,
+      "threshold": 12,
+      "pass": true
+    },
+    {
+      "id": "bo5_reach_game_5",
+      "label": "Held-out Bo5 series reaching Game 5",
+      "value": 7,
+      "threshold": 4,
+      "pass": true
+    },
+    {
+      "id": "late_series_examples_local",
+      "label": "Late-series examples verified locally",
+      "value": 2,
+      "threshold": 2,
+      "pass": true
+    },
+    {
+      "id": "disk_gib",
+      "label": "Added disk (GiB)",
+      "value": 0.0,
+      "threshold": 2.5,
+      "pass": true
+    },
+    {
+      "id": "peak_rss_gib",
+      "label": "Peak memory (GiB)",
+      "value": 1.284,
+      "threshold": 6.0,
+      "pass": true
+    },
+    {
+      "id": "wall_minutes",
+      "label": "Wall time (minutes)",
+      "value": 0.03,
+      "threshold": 30.0,
+      "pass": true
+    }
+  ],
+  "first_selection_unknown": 100,
+  "policy": {
+    "holdout": {
+      "pick_steps": 2910,
+      "series": 100,
+      "top5": {
+        "model": 0.61,
+        "league_patch": 0.1218,
+        "opponent_patch": 0.405
+      },
+      "better_baseline": "opponent_patch",
+      "lift": 0.205,
+      "ci95": [
+        0.1888,
+        0.22185
+      ],
+      "draws": 2000,
+      "seed": 20261202
+    },
+    "promotion": {
+      "pick_steps": 230,
+      "series": 7,
+      "top5": {
+        "model": 0.6448,
+        "league_patch": 0.0926,
+        "opponent_patch": 0.4726
+      },
+      "better_baseline": "opponent_patch",
+      "lift": 0.1721,
+      "ci95": [
+        0.11333,
+        0.23357
+      ],
+      "draws": 2000,
+      "seed": 20261202
+    }
+  },
+  "macro": {
+    "holdout": {
+      "games": 291,
+      "series": 100,
+      "brier_baseline": 0.53436,
+      "brier_model": 0.38637,
+      "delta": 0.14799,
+      "ci95": [
+        0.09588,
+        0.20047
+      ],
+      "class_share": {
+        "blue": 0.416,
+        "red": 0.498,
+        "neither": 0.086
+      }
+    },
+    "promotion": {
+      "games": 23,
+      "series": 7,
+      "brier_baseline": 0.60619,
+      "brier_model": 0.38549,
+      "delta": 0.2207,
+      "ci95": [
+        0.11441,
+        0.32978
+      ],
+      "class_share": {
+        "blue": 0.522,
+        "red": 0.391,
+        "neither": 0.087
+      }
+    }
+  },
+  "gold_14m": {
+    "eligible": 291,
+    "fresh": 291,
+    "fresh_same_clock_rate": 1.0,
+    "threshold": 0.9,
+    "field": "player_totalmoneyearned",
+    "status": "qualifies"
+  },
+  "bo5_depth": {
+    "reaching": [
+      100,
+      100,
+      61,
+      23,
+      7
+    ],
+    "ending": [
+      0,
+      39,
+      38,
+      16,
+      7
+    ],
+    "bar_g4": 12,
+    "bar_g5": 4
+  },
+  "fixtures": {
+    "total": 25,
+    "passed": 25,
+    "cases": [
+      "clean_series_accepted",
+      "abandoned_draft_rejected",
+      "remade_lobby_with_reversals_accepted",
+      "discarded_lobby_kept_rejected",
+      "swapped_bans_rejected",
+      "missing_action_rejected",
+      "draft_order_versioned_by_season",
+      "fearless_locks_opponent_picks",
+      "fearless_locks_own_picks",
+      "current_game_ban_does_not_carry",
+      "series_stops_at_three_wins",
+      "first_selection_versioned",
+      "sequence_reset_rejects_game",
+      "duplicate_replay_skipped",
+      "cross_session_merge_rejected",
+      "rolled_back_game_dropped",
+      "roster_mismatch_rejected",
+      "dragon_labels",
+      "dragon_clock_anchor_and_reversal_in_feed",
+      "wallet_is_not_earned_gold",
+      "locks_unknown_after_rejected_game",
+      "final_state_without_event_markers_is_captured",
+      "new_session_does_not_overwrite_previous_final_state",
+      "bo5_drafts_before_game_start_with_multi_game_states",
+      "dragon_team_resolved_from_final_roster"
+    ]
+  },
+  "release_floor": {
+    "min_games": 50,
+    "min_series": 12,
+    "min_opponents": 4,
+    "max_series_share": 0.1,
+    "min_each_outcome": 5,
+    "n_bucket": 25,
+    "rate_band_pp": 5
+  },
+  "coach_fork": {
+    "status": "released",
+    "mutually_exclusive": true,
+    "arms": {
+      "blue_tempo_edge": {
+        "games": true,
+        "series": true,
+        "opponents": true,
+        "dominance": true,
+        "outcome": true,
+        "complement": true,
+        "unique_units": true,
+        "pass": true
+      },
+      "red_tempo_edge": {
+        "games": true,
+        "series": true,
+        "opponents": true,
+        "dominance": true,
+        "outcome": true,
+        "complement": true,
+        "unique_units": true,
+        "pass": true
+      }
+    }
+  }
+}

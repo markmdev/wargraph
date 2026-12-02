@@ -1,0 +1,9 @@
+{
+  "name": "wargraph",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./web/dist", "binding": "ASSETS", "run_worker_first": true, "html_handling": "auto-trailing-slash" },
+  "kv_namespaces": [{ "binding": "CARDS", "id": "9897817ab10c4ce2a2fe1f01e08cb95a" }]
+}
