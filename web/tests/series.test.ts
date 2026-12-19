@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildDossier } from "../src/dossier.ts";
 import { checkSeries, locksBefore, picksOf } from "../src/fearless.ts";
-import { US } from "../src/history.ts";
+import { THEM, US } from "../src/history.ts";
 import { compete } from "../src/planners.ts";
 import { SCENARIOS } from "../src/scenario.ts";
-import { carryBanner, continueSeries, resolveScenario } from "../src/series.ts";
-import { lockCurrent, openSession, selectBranch, switchScenario } from "../src/session.ts";
-import { buildWorld, evaluateBranch, openRoom } from "../src/warroom.ts";
+import { carryBanner, continueSeries, lockableIn, resolveScenario } from "../src/series.ts";
+import { lockCurrent, openSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario, type Session, type SessionStore } from "../src/session.ts";
+import { alternativeTo, buildWorld, costSentences, evaluateBranch, lineCost, openRoom } from "../src/warroom.ts";
 
 const world = buildWorld();
 const [S3, S4] = SCENARIOS;
@@ -89,4 +89,136 @@ test("the dossier labels the locked line, the previewed line and the referee alt
   assert.match(same, /Your selected line · locked Branch A/);
   assert.ok(!/Locked Game 3 line/.test(same));
   assert.ok(!/historical/i.test(doc) && /simulated cohort/i.test(same));
+});
+
+function tab(raw: string | null = null): SessionStore {
+  const data = new Map<string, string>(raw === null ? [] : [[SESSION_KEY, raw]]);
+  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
+}
+
+const lockable = lockableIn(world, SCENARIOS);
+const reload = (s: Session) => {
+  const store = tab();
+  saveSession(s, store);
+  return restoreSession(SCENARIOS, store, lockable);
+};
+
+function dossierOf(s: Session): string {
+  const scenario = resolveScenario(world, SCENARIOS, s, s.scenario);
+  const room = openRoom(world, scenario);
+  const evals = scenario.branches.map((b) => evaluateBranch(room, b));
+  const chosen = evals.find((e) => e.branch.id === selectedBranch(s))!;
+  const locked = evals.find((e) => e.branch.id === s.locked.get(s.scenario)) ?? null;
+  return buildDossier(room, chosen, evals.filter((e) => e !== chosen), compete(room, chosen.projection.line), locked).document;
+}
+
+const plain = (html: string) => html.replace(/<style>[^]*?<\/style>/, " ").replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, " ");
+
+function play(steps: readonly (readonly [string, string, boolean])[]): Session {
+  const s = openSession(SCENARIOS);
+  for (const [scenario, branch, lock] of steps) {
+    switchScenario(s, scenario);
+    selectBranch(s, branch);
+    if (lock) lockCurrent(s);
+  }
+  return s;
+}
+
+test("the dossier after a reload is the dossier the coach locked, in Game 3 and in Game 4", () => {
+  const live = play([["g3", "b", true], ["g4", "b", true]]);
+  const reloaded = reload(live);
+  assert.equal(reloaded.scenario, "g4");
+  assert.equal(dossierOf(reloaded), dossierOf(live));
+  assert.match(plain(dossierOf(reloaded)), /Continuing from locked Game 3 · Scaling front line/);
+  assert.match(plain(dossierOf(reloaded)), /Your selected line · locked Branch B · Front line and peel/);
+  assert.match(plain(dossierOf(reloaded)), /Fearless vault · 30 picks/);
+  switchScenario(live, "g3");
+  switchScenario(reloaded, "g3");
+  assert.equal(dossierOf(reloaded), dossierOf(live));
+  assert.match(plain(dossierOf(reloaded)), /Your selected line · locked Branch B · Scaling front line/);
+  const untouched = play([["g4", "a", false]]);
+  assert.notEqual(dossierOf(play([["g3", "b", true], ["g4", "a", false]])), dossierOf(untouched));
+});
+
+test("re-locking Game 3 gives the same Game 4 dossier as never having locked the old line, before and after a reload", () => {
+  const relocked = play([["g3", "b", true], ["g4", "b", true], ["g3", "a", true], ["g4", "a", false]]);
+  const direct = play([["g3", "a", true], ["g4", "a", false]]);
+  assert.equal(relocked.locked.has("g4"), false);
+  assert.equal(dossierOf(relocked), dossierOf(direct));
+  assert.equal(dossierOf(reload(relocked)), dossierOf(direct));
+  assert.match(plain(dossierOf(relocked)), /Continuing from locked Game 3 · Early tempo jungle/);
+  assert.match(plain(dossierOf(relocked)), /Your selected line · preview, not locked/);
+  const stale = play([["g3", "b", true], ["g4", "a", false]]);
+  assert.notEqual(dossierOf(relocked), dossierOf(stale));
+});
+
+test("a saved lock on a line that needs a scrim never comes back as locked", () => {
+  const forged = tab(JSON.stringify({ v: 1, scenario: "g4", selected: { g3: "c", g4: "b" }, locked: { g3: "c", g4: "b" } }));
+  const s = restoreSession(SCENARIOS, forged, lockable);
+  assert.equal(s.locked.size, 0);
+  assert.equal(s.selected.get("g4"), "a");
+  assert.equal(resolveScenario(world, SCENARIOS, s, "g4").basis, null);
+  assert.equal(lockable(openSession(SCENARIOS), "g3", "b"), true);
+  assert.equal(lockable(openSession(SCENARIOS), "g3", "c"), false);
+});
+
+test("Branch B's cost against Branch A is the engine's own next-game pool and opponent answer", () => {
+  const room = openRoom(world, S3);
+  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
+  assert.equal(alternativeTo([a, b, c], b, null), a);
+  assert.equal(alternativeTo([a, b, c], a, null), b);
+  assert.equal(alternativeTo([a, b, c], a, "a"), b);
+  assert.equal(alternativeTo([a, b, c], c, "b"), b);
+  assert.equal(alternativeTo([a, b, c], c, null), a);
+  const cost = lineCost(room, b, a);
+  const next = (e: typeof a, team: "us" | "them") => [...new Set(Object.values(e.pools.find((p) => !p.current)!.cells).flatMap((cell) => cell[team]))];
+  assert.equal(cost.game, 4);
+  assert.equal(cost.conditional, false);
+  assert.deepEqual(cost.selected.usLeft, next(b, "us"));
+  assert.deepEqual(cost.selected.themLeft, next(b, "them"));
+  assert.deepEqual(cost.alternative.usLeft, next(a, "us"));
+  assert.deepEqual(cost.alternative.themLeft, next(a, "them"));
+  assert.deepEqual([cost.selected.usLeft.length, cost.alternative.usLeft.length, cost.selected.themLeft.length, cost.alternative.themLeft.length], [16, 16, 13, 16]);
+  assert.deepEqual([...cost.selected.usSpent].sort(), ["Fenwick", "Halo", "Ironvale", "Kite"]);
+  assert.deepEqual([...cost.alternative.usSpent].sort(), ["Cairn", "Harrow", "Strafe", "Tidebell"]);
+  assert.deepEqual([...cost.selected.themLost].sort(), ["Halo", "Kite", "Sigil"]);
+  assert.deepEqual(cost.alternative.themLost, []);
+  assert.ok(cost.selected.usSpent.every((n) => b.projection.actions.some((x) => x.kind === "pick" && x.champion === n)));
+  assert.ok(cost.selected.themLost.every((n) => b.projection.actions.some((x) => x.kind === "pick" && x.champion === n)));
+  assert.deepEqual(cost.selected.reply, b.projection.response.slice(0, 3));
+  assert.deepEqual(cost.alternative.reply, a.projection.response.slice(0, 3));
+  assert.deepEqual(cost.selected.dragon, b.macro.bands![S3.game.us]);
+  assert.deepEqual(cost.alternative.dragon, a.macro.bands![S3.game.us]);
+  assert.deepEqual(costSentences(cost, "CV", "HF"), [
+    "Today · CV first dragon 20–25% in similar simulated drafts, against 55–60% on A",
+    "Game 4 · CV keeps 16 comfort picks (A: 16) · HF keeps 13 (A: 16)",
+  ]);
+  const refused = lineCost(room, c, a);
+  assert.equal(refused.selected.dragon, null);
+  assert.equal(costSentences(refused, "CV", "HF")[0], `Today · no first-dragon estimate · ${c.refusals[0]}`);
+});
+
+test("the dossier carries the B-against-A cost and Branch C's refusal reasons word for word", () => {
+  const room = openRoom(world, S3);
+  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
+  assert.deepEqual(c.refusals, ["Support champion played in jungle: 0–24 games, below the 50-game floor", `${US} has fewer than 10 games of Lantern in jungle`]);
+  const built = buildDossier(room, b, [a, c], compete(room, b.projection.line), b);
+  const doc = plain(built.document);
+  assert.match(doc, /What Branch B costs · against Branch A /);
+  assert.ok(doc.includes(`Today · ${US} first dragon 20–25% in similar simulated drafts, against 55–60% on A. Game 4 · ${US} keeps 16 comfort picks (A: 16) · ${THEM} keeps 13 (A: 16).`));
+  assert.ok(doc.includes(`Game 4 · ${US} comfort picks 16 left · spends Ironvale, Fenwick, Kite, Halo 16 left · spends Cairn, Harrow, Strafe, Tidebell`));
+  assert.ok(doc.includes(`Game 4 · ${THEM} comfort picks 13 left · loses Sigil, Kite, Halo 16 left`));
+  assert.ok(doc.includes(`${US} first dragon by 14:00 20–25% 55–60%`));
+  for (const reason of c.refusals) {
+    assert.ok(doc.includes(`Branch C · Off-meta flex: ${reason}`), reason);
+    assert.ok(built.refusals.includes(`Branch C · Off-meta flex: ${reason}`), reason);
+  }
+  const lockedA = plain(buildDossier(room, b, [a, c], compete(room, b.projection.line), a).document);
+  assert.match(lockedA, /What Branch B costs · against Branch A, your locked line/);
+  const onC = plain(buildDossier(room, c, [a, b], compete(room, c.projection.line), b).document);
+  assert.match(onC, /What Branch C costs · against Branch B, your locked line/);
+  assert.ok(onC.includes(`Today · no first-dragon estimate · ${c.refusals[0]}.`));
+  assert.ok(onC.includes(`Withheld · needs a scrim: ${c.refusals.join("; ")}`));
+  for (const reason of c.refusals) assert.ok(onC.includes(`Your line (C · Off-meta flex): ${reason}`), reason);
+  assert.match(onC, /Status: Needs a scrim · off support/);
 });

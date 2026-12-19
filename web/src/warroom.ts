@@ -211,3 +211,70 @@ export function evaluateBranch(room: Room, branch: Branch): BranchEval {
   const refusals = [...projection.verdict.reasons, ...(macro.floor.pass ? [] : [`${macro.label}: ${macro.floor.reasons[0]}`]), ...evidence];
   return { branch, projection, macro, supported, pools: pools(room, projection.actions), refusals };
 }
+
+export function alternativeTo(evals: readonly BranchEval[], selected: BranchEval, locked: string | null): BranchEval {
+  const others = evals.filter((e) => e.branch.id !== selected.branch.id);
+  const alternative = others.find((e) => e.branch.id === locked) ?? others.find((e) => e.supported) ?? others[0];
+  if (!alternative) throw new Error("A line needs another line to be compared against");
+  return alternative;
+}
+
+export interface CostSide {
+  eval: BranchEval;
+  reply: Candidate[];
+  usLeft: string[];
+  usSpent: string[];
+  themLeft: string[];
+  themLost: string[];
+  dragon: [number, number] | null;
+}
+
+export interface LineCost {
+  game: number | null;
+  conditional: boolean;
+  selected: CostSide;
+  alternative: CostSide;
+}
+
+export const REPLY_SHOWN = 3;
+
+export const comfortLeft = (column: PoolColumn | undefined, team: "us" | "them") => (column ? [...new Set(ROLES.flatMap((r) => column.cells[r][team]))] : []);
+
+export function lineCost(room: Room, selected: BranchEval, alternative: BranchEval): LineCost {
+  const us = room.scenario.game.us;
+  const nextOf = (e: BranchEval) => e.pools.find((c) => !c.current);
+  const side = (e: BranchEval, against: BranchEval): CostSide => {
+    const usLeft = comfortLeft(nextOf(e), "us");
+    const themLeft = comfortLeft(nextOf(e), "them");
+    return {
+      eval: e,
+      reply: e.projection.response.slice(0, REPLY_SHOWN),
+      usLeft,
+      usSpent: comfortLeft(nextOf(against), "us").filter((n) => !usLeft.includes(n)),
+      themLeft,
+      themLost: comfortLeft(nextOf(against), "them").filter((n) => !themLeft.includes(n)),
+      dragon: e.supported && e.macro.bands ? e.macro.bands[us] : null,
+    };
+  };
+  const next = nextOf(selected);
+  return { game: next?.game ?? null, conditional: next?.conditional ?? false, selected: side(selected, alternative), alternative: side(alternative, selected) };
+}
+
+export const bandOf = ([lo, hi]: [number, number]) => `${lo}–${hi}%`;
+
+export function replyBand(c: Candidate): string {
+  const lo = Math.floor(c.p * 20) * 5;
+  return `${lo}–${lo + 5}%`;
+}
+
+export const nextGameLabel = (cost: LineCost) => (cost.game === null ? "" : cost.conditional ? `Game ${cost.game}, if it happens` : `Game ${cost.game}`);
+
+export function costSentences(cost: LineCost, us: string, them: string): string[] {
+  const { selected: s, alternative: a } = cost;
+  const other = a.eval.branch.letter;
+  const today = s.dragon
+    ? `Today · ${us} first dragon ${bandOf(s.dragon)} in similar simulated drafts${a.dragon ? `, against ${bandOf(a.dragon)} on ${other}` : ` · ${other} is not scored`}`
+    : `Today · no first-dragon estimate · ${s.eval.refusals[0] ?? "off support"}`;
+  if (cost.game === null) return [today];
+  return [today, `${nextGameLabel(cost)} · ${us} keeps ${s.usLeft.length} comfort picks (${other}: ${a.usLeft.length}) · ${them} keeps ${s.themLeft.length} (${other}: ${a.themLeft.length})`];
+}

@@ -5,7 +5,7 @@ import { THEM, US } from "./history.ts";
 import { DRAGON_CLASSES, goldText } from "./macro.ts";
 import { lineText, type Judged } from "./planners.ts";
 import { PATCH, type Scenario } from "./scenario.ts";
-import type { BranchEval, PoolColumn, Room } from "./warroom.ts";
+import { alternativeTo, bandOf, COMFORT_GAMES, costSentences, lineCost, nextGameLabel, replyBand, type BranchEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
 
 export const SOURCE_LABEL = "Simulated series";
 
@@ -31,7 +31,7 @@ function poolTable(e: BranchEval): string {
   const head = `<tr><th>Role</th>${future.map((c) => `<th>${esc(columnTitle(c))} · ${esc(US)}</th><th>${esc(columnTitle(c))} · ${esc(THEM)}</th>`).join("")}</tr>`;
   const list = (xs: string[]) => (xs.length ? xs.map(esc).join(", ") : "<em>none left</em>");
   const rows = ROLES.map((r) => `<tr><th>${ROLE_LABEL[r]}</th>${future.map((c) => `<td>${list(c.cells[r].us)}</td><td>${list(c.cells[r].them)}</td>`).join("")}</tr>`).join("");
-  return `<table class="pools-t">${head}${rows}</table>`;
+  return `<div class="wide"><table class="pools-t">${head}${rows}</table></div>`;
 }
 
 function goldBlock(e: BranchEval, room: Room): string {
@@ -58,6 +58,25 @@ function macroBlock(e: BranchEval, room: Room): string {
     <table><tr><th>Outcome</th><th>This cohort</th><th>All ${room.scenario.game.us}-side games</th></tr>${rows}</table>
     ${goldBlock(e, room)}
     <p class="note">Descriptive, simulated cohort, not a causal effect. Prepare the 6:00, 10:00 and 14:00 checkpoints for this pattern; it does not predict the series.</p>`;
+}
+
+function costBlock(room: Room, chosen: BranchEval, others: BranchEval[], locked: BranchEval | null): string {
+  const cost = lineCost(room, chosen, alternativeTo([chosen, ...others], chosen, locked?.branch.id ?? null));
+  const sides = [cost.selected, cost.alternative];
+  const title = (c: CostSide) => `Branch ${c.eval.branch.letter} · ${esc(c.eval.branch.name)}`;
+  const row = (label: string, cell: (c: CostSide) => string) => `<tr><th>${label}</th>${sides.map((c) => `<td>${cell(c)}</td>`).join("")}</tr>`;
+  const left = (names: string[], verb: string, gone: string[]) => `${names.length} left${gone.length ? ` · ${verb} ${gone.map(esc).join(", ")}` : ""}`;
+  const next = nextGameLabel(cost);
+  const poolRows = cost.game === null ? "" : row(`${esc(next)} · ${esc(US)} comfort picks`, (c) => left(c.usLeft, "spends", c.usSpent)) + row(`${esc(next)} · ${esc(THEM)} comfort picks`, (c) => left(c.themLeft, "loses", c.themLost));
+  const dragon = (c: CostSide) => (c.dragon ? bandOf(c.dragon) : `Withheld · needs a scrim${c.eval.refusals.length ? `: ${c.eval.refusals.map(esc).join("; ")}` : ""}`);
+  return `<section data-field="cost"><h3>What Branch ${chosen.branch.letter} costs · against Branch ${cost.alternative.eval.branch.letter}${locked && locked.branch.id === cost.alternative.eval.branch.id ? ", your locked line" : ""}</h3>
+    <p>${costSentences(cost, US, THEM).map(esc).join(". ")}.</p>
+    <table><tr><th></th>${sides.map((c) => `<th>${title(c)}</th>`).join("")}</tr>
+      ${row(`${esc(THEM)} answer`, (c) => c.reply.map((r) => `${esc(r.champion)} ${replyBand(r)}`).join(", "))}
+      ${poolRows}
+      ${row(`${esc(US)} first dragon by 14:00`, dragon)}
+    </table>
+    <p class="note">A comfort pick has ${COMFORT_GAMES}+ games in its role. A line spends the comfort picks it locks that the other line would leave legal. Dragon bands describe similar simulated drafts, not a causal effect.</p></section>`;
 }
 
 export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[], judged: Judged[], locked: BranchEval | null): Dossier {
@@ -103,9 +122,10 @@ export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[
     ${prep ? `<p data-field="referee">Referee alternative: ${esc(prep.spec.name)}, ${esc(lineText(prep.line))} (${prep.band})${lineText(prep.line) === lineText(line) ? " · same as your line" : ""}</p>` : ""}
   </section>
   <section><h3>Opponent answer · synthetic policy</h3>
-    <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${Math.floor(c.p * 20) * 5}–${Math.floor(c.p * 20) * 5 + 5}%`).join(" · ")}</p>
+    <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${replyBand(c)}`).join(" · ")}</p>
     <p>Projected ${esc(THEM)} Game ${s.game.number} picks: ${their.map(esc).join(", ")}</p>
   </section>
+  ${costBlock(room, chosen, others, locked)}
   <section><h3>Alternatives</h3><ul data-field="alternatives">${alternatives}</ul></section>
   <section><h3>Remaining legal role pools</h3>
     <p>Fearless locks every pick from Games 1–${s.game.number} for both teams. ${nextText} ${g4} ${g5}</p>
@@ -126,11 +146,13 @@ body{margin:0;background:#f4f2ee;color:#121417;font:14px/1.5 -apple-system,syste
 .kicker{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;color:#7a756b}
 h2{font-size:22px;margin:10px 0 6px}
 h3{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:#7a756b;margin:24px 0 8px}
-.meta strong{border:1px solid #c98a12;color:#8a5a00;padding:1px 6px}
+.meta strong{border:1px solid #c98a12;color:#8a5a00;padding:1px 6px;white-space:nowrap}
 .line{font-size:18px;font-weight:600}
+.wide{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #ebe7e0;vertical-align:top}
 small{color:#6b665d}
 ul{padding-left:18px;margin:0}.note,footer{color:#6b665d;font-size:12.5px}footer{margin-top:28px}
 .refused strong{color:#9a4a00}
-@media print{body{background:#fff}.dossier-doc{border:0;margin:0}}
+@media (max-width:600px){.dossier-doc{margin:0;padding:20px 16px}table{font-size:12px}th,td{padding:4px 5px}}
+@media print{body{background:#fff}.dossier-doc{border:0;margin:0}.wide{overflow:visible}}
 `;
