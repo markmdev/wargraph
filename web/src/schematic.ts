@@ -37,7 +37,7 @@ export function schematic(m: MacroCohort, rates: Record<Dragon, number> | null, 
     <polygon class="pit" points="200,58 214,66 214,82 200,90 186,82 186,66"/>
     <polygon class="pit dragon" points="200,128 216,137 216,155 200,164 184,155 184,137"/>
     ${pressure}
-  </svg>${labels("d", [
+  </svg>${labels([
     [leftKey, 30, 54, "middle", "key"],
     [rightKey, 370, 54, "middle", "key"],
     ["TOP", 64, 36, "start", ""],
@@ -45,22 +45,14 @@ export function schematic(m: MacroCohort, rates: Record<Dragon, number> | null, 
     ["BOT", 64, 198, "start", ""],
     ["UPPER PIT", 180, 82, "end", ""],
     ["DRAGON PIT", 336, 198, "end", "key"],
-  ])}${labels("p", [
-    [leftKey, 30, 54, "middle", "key"],
-    [rightKey, 370, 54, "middle", "key"],
-    ["TOP", 64, 36, "start", ""],
-    ["MID", 336, 96, "end", ""],
-    ["BOT", 64, 196, "start", ""],
-    ["PIT", 180, 82, "end", ""],
-    ["DRAGON", 336, 196, "end", "key"],
   ])}</div>`;
 }
 
 type Label = [string, number, number, "start" | "middle" | "end", string];
 
-function labels(set: "d" | "p", items: Label[]): string {
+function labels(items: Label[]): string {
   const shift = { start: "0", middle: "-50%", end: "-100%" };
-  return `<div class="lbls ${set}" aria-hidden="true">${items
+  return `<div class="lbls" aria-hidden="true">${items
     .map(([text, x, y, anchor, cls]) => `<span class="lbl ${cls}" style="left:${((x / 400) * 100).toFixed(2)}%;top:${((y / 214) * 100).toFixed(2)}%;transform:translate(${shift[anchor]},-100%)">${text}</span>`)
     .join("")}</div>`;
 }

@@ -1,6 +1,6 @@
 # WARGRAPH
 
-A Fearless draft war room for League of Legends coaches. Compare two legal lines mid-series, watch the opponent respond and the future pools change, lock a Game 3 line and see Game 4 inherit it, then print a series prep dossier.
+A Fearless draft war room for League of Legends coaches. Compare legal lines mid-series, see what each one costs against the alternative in the opponent's answer and the next game's Fearless pools, lock a Game 3 line and see Game 4 inherit it, then print a series prep dossier. A locked line survives a reload in the same tab; the draft board, vault, cohort evidence and strategists sit one click away under "Why this line?".
 
 **Live:** https://wargraph.markmorgan-dev.workers.dev
 

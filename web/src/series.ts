@@ -3,8 +3,8 @@ import { legalNow, locksBefore, type Action, type GameRecord } from "./fearless.
 import { US } from "./history.ts";
 import { predictPick } from "./policy.ts";
 import { PATCH, sideTeam, type Branch, type Scenario } from "./scenario.ts";
-import type { Session } from "./session.ts";
-import { banFor, openRoom, project, type World } from "./warroom.ts";
+import type { Lockable, Session } from "./session.ts";
+import { banFor, evaluateBranch, openRoom, project, type World } from "./warroom.ts";
 
 export function playedGame(world: World, from: Scenario, branch: Branch): GameRecord {
   const { game } = from;
@@ -79,6 +79,11 @@ export function resolveScenario(world: World, scenarios: readonly Scenario[], se
   if (!before || !locked) return template;
   return continueSeries(world, before, before.branches.find((b) => b.id === locked)!, template);
 }
+
+export const lockableIn = (world: World, scenarios: readonly Scenario[]): Lockable => (session, id, branch) => {
+  const scenario = resolveScenario(world, scenarios, session, id);
+  return evaluateBranch(openRoom(world, scenario), scenario.branches.find((b) => b.id === branch)!).supported;
+};
 
 export function carryBanner(s: Scenario, scenarios: readonly Scenario[]): string | null {
   const i = scenarios.findIndex((x) => x.id === s.id);
