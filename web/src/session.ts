@@ -14,10 +14,53 @@ export interface SessionStore {
   removeItem(key: string): void;
 }
 
+export type StorageFailure = "full" | "blocked";
+
+export interface GuardedStore extends SessionStore {
+  readonly failure: StorageFailure | null;
+}
+
 export type Lockable = (s: Session, scenario: string, branch: string) => boolean;
 
 export const SESSION_KEY = "wargraph.session.v1";
 const VERSION = 1;
+
+export function guardStore(open: () => SessionStore): GuardedStore {
+  let failure: StorageFailure | null = null;
+  const refused = (error: unknown) => {
+    if (!(error instanceof DOMException)) throw error;
+    failure = error.name === "QuotaExceededError" ? "full" : "blocked";
+  };
+  return {
+    get failure() {
+      return failure;
+    },
+    getItem(key) {
+      try {
+        return open().getItem(key);
+      } catch (error) {
+        refused(error);
+        return null;
+      }
+    },
+    setItem(key, value) {
+      try {
+        open().setItem(key, value);
+        failure = null;
+      } catch (error) {
+        refused(error);
+      }
+    },
+    removeItem(key) {
+      try {
+        open().removeItem(key);
+        failure = null;
+      } catch (error) {
+        refused(error);
+      }
+    },
+  };
+}
 
 export function openSession(scenarios: readonly Scenario[]): Session {
   return {

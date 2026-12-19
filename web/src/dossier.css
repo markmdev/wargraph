@@ -120,6 +120,10 @@ dialog.dossier::backdrop {
   vertical-align: top;
 }
 
+.dossier-doc .wide {
+  overflow-x: auto;
+}
+
 .dossier-doc .note,
 .dossier-doc footer {
   color: #6b665d;
@@ -148,6 +152,13 @@ dialog.dossier::backdrop {
   }
   .dossier-body {
     padding: 14px 14px 24px;
+  }
+  .dossier-doc table {
+    font-size: 12px;
+  }
+  .dossier-doc th,
+  .dossier-doc td {
+    padding: 4px 5px;
   }
 }
 
@@ -182,8 +193,11 @@ dialog.dossier::backdrop {
     overflow: visible;
     animation: none;
   }
-  .dossier-body {
+  .dossier-body,
+  .dossier-doc .wide {
     overflow: visible;
+  }
+  .dossier-body {
     padding: 0;
   }
 }

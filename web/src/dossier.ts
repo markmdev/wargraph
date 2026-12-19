@@ -31,7 +31,7 @@ function poolTable(e: BranchEval): string {
   const head = `<tr><th>Role</th>${future.map((c) => `<th>${esc(columnTitle(c))} · ${esc(US)}</th><th>${esc(columnTitle(c))} · ${esc(THEM)}</th>`).join("")}</tr>`;
   const list = (xs: string[]) => (xs.length ? xs.map(esc).join(", ") : "<em>none left</em>");
   const rows = ROLES.map((r) => `<tr><th>${ROLE_LABEL[r]}</th>${future.map((c) => `<td>${list(c.cells[r].us)}</td><td>${list(c.cells[r].them)}</td>`).join("")}</tr>`).join("");
-  return `<table class="pools-t">${head}${rows}</table>`;
+  return `<div class="wide"><table class="pools-t">${head}${rows}</table></div>`;
 }
 
 function goldBlock(e: BranchEval, room: Room): string {
@@ -148,9 +148,11 @@ h2{font-size:22px;margin:10px 0 6px}
 h3{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:#7a756b;margin:24px 0 8px}
 .meta strong{border:1px solid #c98a12;color:#8a5a00;padding:1px 6px;white-space:nowrap}
 .line{font-size:18px;font-weight:600}
+.wide{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #ebe7e0;vertical-align:top}
 small{color:#6b665d}
 ul{padding-left:18px;margin:0}.note,footer{color:#6b665d;font-size:12.5px}footer{margin-top:28px}
 .refused strong{color:#9a4a00}
-@media print{body{background:#fff}.dossier-doc{border:0;margin:0}}
+@media (max-width:600px){.dossier-doc{margin:0;padding:20px 16px}table{font-size:12px}th,td{padding:4px 5px}}
+@media print{body{background:#fff}.dossier-doc{border:0;margin:0}.wide{overflow:visible}}
 `;

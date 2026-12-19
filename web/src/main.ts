@@ -8,12 +8,13 @@ import { FLOOR } from "./cohort.ts";
 import { buildDossier, columnTitle, dragonLabels, SOURCE_LABEL } from "./dossier.ts";
 import { other, picksOf, type Action } from "./fearless.ts";
 import { THEM, US } from "./history.ts";
+import { followLink, linkTo, parseLink, type Link } from "./link.ts";
 import { goldText } from "./macro.ts";
 import { compete, lineText, MAX_CHANGES, type Judged } from "./planners.ts";
 import { futureGames, PATCH, SCENARIOS, sideTeam, type Branch } from "./scenario.ts";
 import { goldChart, goldSpan, schematic } from "./schematic.ts";
 import { carryBanner, lockableIn, resolveScenario } from "./series.ts";
-import { isLocked, isPristine, lockCurrent, resetSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario as enterScenario, type SessionStore } from "./session.ts";
+import { guardStore, isLocked, isPristine, lockCurrent, resetSession, restoreSession, saveSession, selectBranch, selectedBranch, switchScenario as enterScenario, type StorageFailure } from "./session.ts";
 import { roleGlyphPath } from "./svg.ts";
 import { alternativeTo, bandOf, buildWorld, comfortLeft, COMFORT_GAMES, costSentences, evaluateBranch, lineCost, nextGameLabel, openRoom, replyBand, type BranchEval, type CostSide, type LineCost, type PoolColumn, type Room } from "./warroom.ts";
 
@@ -47,6 +48,7 @@ interface ProbeState {
   cost: Record<string, string[]>;
   cardRefusals: Record<string, string[]>;
   saved: boolean;
+  shared: boolean;
   notice: string | null;
   whyOpen: boolean;
   whySection: string | null;
@@ -87,21 +89,20 @@ const glyph = (role: Role, size = 12, cls = "") => {
   return `<svg class="glyph g-${role.toLowerCase()} ${cls}" width="${size}" height="${size}" viewBox="${-r - 1} ${-r - 1} ${size + 2} ${size + 2}" aria-hidden="true"><path d="${roleGlyphPath(role, r)}"/></svg>`;
 };
 
-function tabStore(): SessionStore {
-  // WHY: sessionStorage throws a DOMException when the browser blocks site data; the draft then lives in memory only.
-  try {
-    window.sessionStorage.getItem(SESSION_KEY);
-    return window.sessionStorage;
-  } catch (error) {
-    if (!(error instanceof DOMException)) throw error;
-    const memory = new Map<string, string>();
-    return { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v), removeItem: (k) => void memory.delete(k) };
-  }
-}
+const UNSAVED: Record<StorageFailure, string> = {
+  full: "Not saved · this tab's storage is full",
+  blocked: "Not saved · tab storage is blocked",
+};
 
 const world = buildWorld();
-const store = tabStore();
-const session = restoreSession(SCENARIOS, store, lockableIn(world, SCENARIOS));
+const lockable = lockableIn(world, SCENARIOS);
+const store = guardStore(() => window.sessionStorage);
+const own = restoreSession(SCENARIOS, store, lockable);
+let session = own;
+const shared = () => session !== own;
+const persist = () => {
+  if (!shared()) saveSession(own, store);
+};
 const rooms = new Map<string, Room>();
 const roomFor = (id: string) => {
   const before = SCENARIOS[SCENARIOS.findIndex((s) => s.id === id) - 1];
@@ -117,20 +118,23 @@ const evalOf = (room: Room, b: Branch) => {
   return byBranch.get(b.id)!;
 };
 
-interface Link {
-  why: string | null;
-  game: string | null;
-  line: string | null;
+const LINK_REFUSED = "That link does not match this series · showing your own draft.";
+
+function applyLink(link: Link): string | null {
+  if (link.game !== null) {
+    const target = followLink(link, own, SCENARIOS, lockable);
+    if (!target) return LINK_REFUSED;
+    session = target.session;
+  } else if (link.line !== null) {
+    if (!session.branches.get(session.scenario)!.includes(link.line)) return LINK_REFUSED;
+    selectBranch(session, link.line);
+  }
+  persist();
+  return null;
 }
 
-function readLink(): Link {
-  const q = new URLSearchParams(window.location.hash.slice(1));
-  return { why: q.has("why") ? q.get("why") || SECTIONS[0][0] : null, game: q.get("game"), line: q.get("line") };
-}
-
-const opening = readLink();
-if (opening.game && session.order.includes(opening.game)) enterScenario(session, opening.game);
-if (opening.line && session.branches.get(session.scenario)!.includes(opening.line)) selectBranch(session, opening.line);
+const opening = parseLink(window.location.hash);
+const openingRefused = applyLink(opening);
 
 function viewOf() {
   const room = roomFor(session.scenario);
@@ -143,7 +147,7 @@ const state = {
   ...viewOf(),
   token: 0,
   feedbackPending: false,
-  notice: null as { text: string; go: string | null } | null,
+  notice: (openingRefused ? { text: openingRefused, go: null } : null) as { text: string; go: string | null } | null,
 };
 
 function syncState() {
@@ -184,7 +188,7 @@ function shell() {
       </div>
       <div class="head-side">
         <ol class="ladder" aria-label="Series path"></ol>
-        <p class="saved" data-testid="saved" hidden><span>Draft saved in this tab</span><button type="button" data-testid="reset-session">Reset</button></p>
+        <p class="saved" data-testid="saved" hidden><span></span><button type="button" data-testid="reset-session">Reset</button><button type="button" data-testid="leave-shared" hidden>My draft</button></p>
       </div>
     </div>
     <section class="rail" data-testid="rail" aria-label="Draft line"></section>
@@ -198,6 +202,7 @@ function shell() {
           <button type="button" class="btn ghost" data-testid="prep-line">Prep dossier</button>
         </div>
         <p class="lock-why" data-testid="lock-why" hidden></p>
+        <p class="unsaved" data-testid="unsaved" role="status" hidden></p>
         <p class="notice" data-testid="notice" role="status" hidden></p>
         <button type="button" class="why-open" data-testid="why-open" aria-haspopup="dialog"><b>Why this line?</b><small></small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 L16 12 L9 19"/></svg></button>
       </section>
@@ -238,11 +243,14 @@ function renderHead() {
   $(".seat-short").textContent = s.seatShort;
   $(".selection").textContent = `· ${s.selection}`;
   $("[data-testid=hero-title]").textContent = s.title;
-  const carry = carryBanner(s, SCENARIOS);
+  const before = SCENARIOS[SCENARIOS.findIndex((x) => x.id === s.id) - 1];
+  const from = !before ? "not your draft" : s.basis ? `built on Game ${before.game.number} · ${s.basis}, not your draft` : `default Game ${s.game.number} preview, not your draft`;
+  const carry = shared() ? `Shared link · ${from}` : carryBanner(s, SCENARIOS);
   const banner = $<HTMLElement>("[data-testid=carry]");
   banner.hidden = !carry;
   banner.textContent = carry ?? "";
-  banner.classList.toggle("on", Boolean(s.basis));
+  banner.classList.toggle("on", Boolean(s.basis) && !shared());
+  banner.classList.toggle("shared", shared());
   $$<HTMLButtonElement>(".scn").forEach((b) => {
     const on = b.dataset.scenario === s.id;
     b.setAttribute("aria-checked", String(on));
@@ -252,7 +260,16 @@ function renderHead() {
 }
 
 function renderSaved() {
-  $<HTMLElement>("[data-testid=saved]").hidden = isPristine(session);
+  const status = $<HTMLElement>("[data-testid=saved]");
+  const unsaved = !shared() && !isPristine(own) && store.failure ? UNSAVED[store.failure] : null;
+  status.hidden = !shared() && isPristine(own);
+  status.classList.toggle("warn", unsaved !== null);
+  $("span", status).textContent = shared() ? "Viewing a shared link" : (unsaved ?? "Draft saved in this tab");
+  $<HTMLElement>("[data-testid=reset-session]").hidden = shared();
+  $<HTMLElement>("[data-testid=leave-shared]").hidden = !shared();
+  const line = $<HTMLElement>("[data-testid=unsaved]");
+  line.hidden = unsaved === null;
+  line.textContent = unsaved === null ? "" : `${unsaved} · it lasts until you reload`;
 }
 
 function renderVault() {
@@ -521,11 +538,11 @@ function renderDecision() {
   $(".yours").innerHTML = `<p class="yours-k">Your line<b>${e.branch.letter} · ${esc(e.branch.name)}</b></p>
     <p class="yours-line">${e.projection.line.map(([n, r]) => `<span>${glyph(r, 12)}${esc(n)}</span>`).join("")}</p>`;
   const why = $<HTMLElement>(".lock-why");
-  why.hidden = e.supported;
-  why.textContent = e.supported ? "" : `Can't lock ${e.branch.letter} · ${e.refusals[0] ?? "off support"}`;
+  why.hidden = e.supported && !shared();
+  why.textContent = !e.supported ? `Can't lock ${e.branch.letter} · ${e.refusals[0] ?? "off support"}` : shared() ? "Shared link · open your own draft to lock a line" : "";
   const lock = $<HTMLButtonElement>("[data-testid=lock-line]");
   const locked = isLocked(session) && e.supported;
-  lock.disabled = !e.supported;
+  lock.disabled = !e.supported || shared();
   lock.textContent = locked ? "Locked ✓" : "Lock this line";
   lock.classList.toggle("done", locked);
   const notice = $<HTMLElement>("[data-testid=notice]");
@@ -542,6 +559,7 @@ function renderWhyBar() {
   $(".why-switch").innerHTML = s.branches
     .map((b) => `<button type="button" role="radio" aria-checked="${b.id === state.branch.id}" aria-label="Show line ${b.letter} · ${esc(b.name)}" data-branch="${b.id}" class="${b.id === state.branch.id ? "on" : ""}">${b.letter}</button>`)
     .join("");
+  $$<HTMLAnchorElement>(".why-nav a").forEach((a) => a.setAttribute("href", linkTo(session, a.dataset.section!)));
 }
 
 function renderAll(pendingAgents: boolean) {
@@ -596,7 +614,7 @@ function select(branch: Branch, t0: number) {
   if (branch.id === state.branch.id) return;
   const previous = state.current;
   selectBranch(session, branch.id);
-  saveSession(session, store);
+  persist();
   state.notice = null;
   syncState();
   state.previous = previous;
@@ -606,7 +624,7 @@ function select(branch: Branch, t0: number) {
 function switchScenario(id: string, t0: number) {
   if (id === scenario().id) return;
   enterScenario(session, id);
-  saveSession(session, store);
+  persist();
   state.notice = null;
   syncState();
   renderScenario();
@@ -618,7 +636,9 @@ function wireRail() {
     root.addEventListener("click", (ev) => {
       const stop = (ev.target as HTMLElement).closest<HTMLElement>("[data-branch]");
       const branch = scenario().branches.find((b) => b.id === stop?.dataset.branch);
-      if (branch) select(branch, performance.now());
+      if (!branch) return;
+      select(branch, performance.now());
+      if (focus) $<HTMLElement>(`[data-branch=${branch.id}]`, root).focus();
     });
     root.addEventListener("keydown", (ev) => {
       const stop = (ev.target as HTMLElement).closest<HTMLElement>("[data-branch]");
@@ -656,17 +676,41 @@ function wireScenarios() {
 const whyDialog = () => $<HTMLDialogElement>("dialog.why");
 let currentSection: string = SECTIONS[0][0];
 
+let placedAt = -1;
+
 function writeLink(section: string | null) {
-  const hash = section ? `#why=${section}&game=${scenario().id}&line=${state.branch.id}` : "";
+  const hash = section ? linkTo(session, section) : "";
   window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
 }
 
+function markSection(section: string) {
+  currentSection = section;
+  const nav = $<HTMLElement>(".why-nav");
+  $$<HTMLElement>("a", nav).forEach((a) => a.toggleAttribute("aria-current", a.dataset.section === currentSection));
+  const strip = nav.getBoundingClientRect();
+  const tab = $<HTMLElement>("a[aria-current]", nav).getBoundingClientRect();
+  nav.scrollLeft += tab.left - strip.left - (strip.width - tab.width) / 2;
+}
+
 function showSection(section: string) {
-  currentSection = SECTIONS.some(([id]) => id === section) ? section : SECTIONS[0][0];
-  $$<HTMLElement>(".why-nav a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.section === currentSection));
+  markSection(SECTIONS.some(([id]) => id === section) ? section : SECTIONS[0][0]);
   const body = $<HTMLElement>(".why-body");
   const target = $<HTMLElement>(`[data-section=${currentSection}]`, body);
   body.scrollTop = target.offsetTop - parseFloat(getComputedStyle(body).paddingTop);
+  placedAt = body.scrollTop;
+}
+
+function followScroll() {
+  const body = $<HTMLElement>(".why-body");
+  if (!whyDialog().open || Math.abs(body.scrollTop - placedAt) < 1) return;
+  placedAt = -1;
+  const sections = $$<HTMLElement>(":scope > section", body);
+  const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 1;
+  const reading = body.scrollTop + parseFloat(getComputedStyle(body).paddingTop) + body.clientHeight / 3;
+  const inView = atEnd ? sections[sections.length - 1] : (sections.filter((el) => el.offsetTop <= reading).pop() ?? sections[0]);
+  if (inView.dataset.section === currentSection) return;
+  markSection(inView.dataset.section!);
+  writeLink(currentSection);
 }
 
 function openWhy(section: string) {
@@ -693,9 +737,21 @@ function wireWhy() {
     if (target === dialog || target.closest("[data-action=close-why]")) dialog.close();
   });
   dialog.addEventListener("close", () => writeLink(null));
+  let settling = 0;
+  $<HTMLElement>(".why-body").addEventListener("scroll", () => {
+    window.clearTimeout(settling);
+    settling = window.setTimeout(followScroll, 120);
+  });
   window.addEventListener("hashchange", () => {
-    const link = readLink();
-    if (link.why) openWhy(link.why);
+    const link = parseLink(window.location.hash);
+    const refused = applyLink(link);
+    const dossier = $<HTMLDialogElement>("dialog.dossier");
+    if (dossier.open) dossier.close();
+    state.notice = refused ? { text: refused, go: null } : null;
+    syncState();
+    renderScenario();
+    settle(performance.now());
+    if (link.why !== null) openWhy(link.why || SECTIONS[0][0]);
     else if (dialog.open) dialog.close();
   });
 }
@@ -703,13 +759,13 @@ function wireWhy() {
 let lastDossier: ReturnType<typeof buildDossier> | null = null;
 
 function lock() {
-  if (!state.current.supported || isLocked(session)) return;
+  if (shared() || !state.current.supported || isLocked(session)) return;
   const s = scenario();
   const i = SCENARIOS.findIndex((x) => x.id === s.id);
   const next = SCENARIOS[i + 1];
   const replaced = s.branches.find((b) => b.id === session.locked.get(s.id));
   const cleared = lockCurrent(session);
-  saveSession(session, store);
+  persist();
   const letter = state.branch.letter;
   state.notice = !next
     ? { text: `Locked ${letter}.`, go: null }
@@ -722,26 +778,49 @@ function lock() {
   renderSaved();
 }
 
-function reset() {
-  resetSession(session, store);
-  state.notice = { text: "Series reset · no line is locked.", go: null };
+function showDraft(text: string) {
+  state.notice = { text, go: null };
   syncState();
   renderScenario();
   settle(performance.now());
+}
+
+function reset() {
+  resetSession(own, store);
+  showDraft("Series reset · no line is locked.");
+}
+
+function leaveShared() {
+  session = own;
+  showDraft("Back on your own draft.");
+}
+
+function fillDossier() {
+  const id = lockedId();
+  const locked = id ? evalOf(state.room, scenario().branches.find((b) => b.id === id)!) : null;
+  lastDossier = buildDossier(state.room, state.current, allEvals().filter((e) => e.branch.id !== state.branch.id), state.judged, locked);
+  $(".dossier-body").innerHTML = lastDossier.body;
+}
+
+function emptyDossier() {
+  lastDossier = null;
+  $(".dossier-body").innerHTML = "";
 }
 
 function wireActions() {
   const dialog = $<HTMLDialogElement>("dialog.dossier");
   $<HTMLButtonElement>("[data-testid=prep-line]").addEventListener("click", () => {
     const t0 = performance.now();
-    const s = scenario();
-    const id = lockedId();
-    const locked = id ? evalOf(state.room, s.branches.find((b) => b.id === id)!) : null;
-    lastDossier = buildDossier(state.room, state.current, allEvals().filter((e) => e.branch.id !== state.branch.id), state.judged, locked);
-    $(".dossier-body", dialog).innerHTML = lastDossier.body;
+    fillDossier();
     dialog.showModal();
     afterPaint((t) => probe.preview.push(t - t0));
   });
+  dialog.addEventListener("close", emptyDossier);
+  window.addEventListener("beforeprint", fillDossier);
+  window.addEventListener("afterprint", () => {
+    if (!dialog.open) emptyDossier();
+  });
+  $<HTMLButtonElement>("[data-testid=leave-shared]").addEventListener("click", leaveShared);
   $<HTMLButtonElement>("[data-testid=lock-line]").addEventListener("click", lock);
   $<HTMLButtonElement>("[data-testid=reset-session]").addEventListener("click", reset);
   $<HTMLElement>("[data-testid=notice]").addEventListener("click", (ev) => {
@@ -806,6 +885,7 @@ function probeState(): ProbeState {
     cost: Object.fromEntries($$<HTMLElement>(".cost tbody tr").map((tr) => [tr.dataset.row!, $$("td", tr).map(text)])),
     cardRefusals: Object.fromEntries($$<HTMLElement>(".rail .stop").map((stop) => [stop.dataset.branch!, $$(".stop-refusal span", stop).map(text)])),
     saved: !$<HTMLElement>("[data-testid=saved]").hidden,
+    shared: shared(),
     notice: $<HTMLElement>("[data-testid=notice]").hidden ? null : text($("[data-testid=notice] span")),
     whyOpen: whyDialog().open,
     whySection: whyDialog().open ? currentSection : null,
@@ -821,7 +901,6 @@ wireRail();
 wireScenarios();
 wireWhy();
 wireActions();
-saveSession(session, store);
-if (opening.why) openWhy(opening.why);
+if (opening.why !== null) openWhy(opening.why || SECTIONS[0][0]);
 probe.ready = performance.now();
 document.documentElement.dataset.ready = "true";

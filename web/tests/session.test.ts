@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SCENARIOS } from "../src/scenario.ts";
-import { isLocked, isPristine, lockCurrent, openSession, resetSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario, type Session, type SessionStore } from "../src/session.ts";
+import { guardStore, isLocked, isPristine, lockCurrent, openSession, resetSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario, type Session, type SessionStore } from "../src/session.ts";
 
 const view = (s: Session) => `${s.scenario}${selectedBranch(s)}${isLocked(s) ? "L" : ""}`;
 
@@ -156,4 +156,66 @@ test("Reset returns the series to its opening state and forgets the saved copy",
   assert.ok(isPristine(s));
   assert.equal(raw(), null);
   assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
+});
+
+const refuses = (name: string) => () => {
+  throw new DOMException("refused", name);
+};
+
+test("a tab whose storage is blocked still holds the draft in memory and says it is not saved", () => {
+  const store = guardStore(refuses("SecurityError"));
+  const s = restoreSession(SCENARIOS, store, anyLine);
+  assert.ok(isPristine(s));
+  assert.equal(store.failure, "blocked");
+  selectBranch(s, "b");
+  lockCurrent(s);
+  saveSession(s, store);
+  assert.equal(view(s), "g3bL");
+  assert.equal(store.failure, "blocked");
+  resetSession(s, store);
+  assert.ok(isPristine(s));
+  assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
+});
+
+test("a write that fails after a good read keeps the lock on screen and reports the tab as full", () => {
+  const { store: backing, raw } = tab();
+  let room = true;
+  const store = guardStore(() => ({ ...backing, setItem: (k, v) => (room ? backing.setItem(k, v) : refuses("QuotaExceededError")()) }));
+  const s = restoreSession(SCENARIOS, store, anyLine);
+  selectBranch(s, "b");
+  saveSession(s, store);
+  assert.equal(store.failure, null);
+  const kept = raw();
+  room = false;
+  lockCurrent(s);
+  saveSession(s, store);
+  assert.equal(view(s), "g3bL");
+  assert.equal(store.failure, "full");
+  assert.equal(raw(), kept, "the older copy is still what a reload would read");
+  room = true;
+  saveSession(s, store);
+  assert.equal(store.failure, null);
+  assert.equal(view(restoreSession(SCENARIOS, store, anyLine)), "g3bL");
+});
+
+test("a reset that cannot reach storage still clears the draft and stays honest about it", () => {
+  const { store: backing } = tab();
+  let blocked = false;
+  const store = guardStore(() => (blocked ? refuses("SecurityError")() : backing));
+  const s = restoreSession(SCENARIOS, store, anyLine);
+  selectBranch(s, "b");
+  lockCurrent(s);
+  saveSession(s, store);
+  blocked = true;
+  resetSession(s, store);
+  assert.ok(isPristine(s));
+  assert.equal(store.failure, "blocked");
+});
+
+test("only storage refusals are absorbed; a programming error still surfaces", () => {
+  const store = guardStore(() => {
+    throw new TypeError("not a storage problem");
+  });
+  assert.throws(() => store.getItem(SESSION_KEY), TypeError);
+  assert.throws(() => saveSession(openSession(SCENARIOS), store), TypeError);
 });

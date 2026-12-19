@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { chromium } from "playwright";
 import { serve } from "./serve.mjs";
 
@@ -243,6 +244,244 @@ async function snapshot(page) {
   return page.evaluate(() => window.__wargraph.state());
 }
 
+async function openTab(context, url, { init = null, errors = null } = {}) {
+  const page = await context.newPage();
+  if (errors) page.on("pageerror", (e) => errors.push(e.message));
+  if (init) await page.addInitScript(init);
+  await page.goto(url, { waitUntil: "commit" });
+  await page.waitForFunction(() => document.documentElement.dataset.ready === "true", null, { timeout: 4000 }).catch(unlessTimeout);
+  return page;
+}
+
+const settledSheet = (page) => page.waitForFunction(() => document.querySelector("dialog.why").open && document.querySelector("dialog.why").getAnimations().length === 0, null, { timeout: 3000 }).catch(unlessTimeout);
+
+async function goHash(page, hash, done) {
+  await page.evaluate((h) => {
+    window.location.hash = h;
+  }, hash);
+  await page.waitForFunction(done, null, { timeout: 3000 }).catch(unlessTimeout);
+  return snapshot(page);
+}
+
+const squash = (text) => text.replace(/\s+/g, "").toLowerCase();
+
+async function pdfText(page) {
+  const data = new Uint8Array(await page.pdf({ format: "A4" }));
+  const task = getDocument({ data, useSystemFonts: true, verbosity: 0 });
+  const doc = await task.promise;
+  const pages = [];
+  for (let i = 1; i <= doc.numPages; i++) pages.push((await (await doc.getPage(i)).getTextContent()).items.map((item) => item.str).join(""));
+  const count = doc.numPages;
+  await task.destroy();
+  const text = squash(pages.join(""));
+  return { pages: count, text, has: (phrase) => text.includes(squash(phrase)) };
+}
+
+const evidence = (st) => JSON.stringify([st.scenario, st.branch, st.locks, st.coachLine, st.response, st.pools, st.macro, st.cost, st.vaultG3]);
+
+async function evidenceLinks(context, base, mobile) {
+  const tabA = await openTab(context, base);
+  const moved = await goHash(tabA, "#why=pools&game=g4&line=b", () => window.__wargraph.state().whySection === "pools" && window.__wargraph.state().scenario === "g4");
+  const again = await goHash(tabA, "#why=draft&game=g3&line=c", () => window.__wargraph.state().whySection === "draft" && window.__wargraph.state().scenario === "g3");
+  await tabA.close();
+  const sameTab = moved.whyOpen && moved.whySection === "pools" && moved.scenario === "g4" && moved.branch === "b" && moved.locks === 30 && moved.hash === "#why=pools&game=g4&line=b" && again.scenario === "g3" && again.branch === "c" && again.whySection === "draft";
+
+  const sender = await openTab(context, base);
+  const send = driver(sender, mobile);
+  await send.step(stop("b"));
+  await send.lock();
+  await send.step(scn("g4"));
+  await send.step(stop("b"));
+  await send.act("[data-testid=why-open]");
+  await settledSheet(sender);
+  await send.act(".why-nav a[data-section=pools]");
+  const sent = await snapshot(sender);
+  const copied = await sender.evaluate(() => ({ href: document.querySelector(".why-nav a[data-section=pools]").href, address: window.location.href, others: [...document.querySelectorAll(".why-nav a")].map((a) => a.href.split("#")[1]) }));
+  await sender.close();
+
+  const clean = await openTab(context, copied.href);
+  await settledSheet(clean);
+  const got = await snapshot(clean);
+  const cleanStored = await clean.evaluate((key) => JSON.parse(window.sessionStorage.getItem(key) ?? "null"), SESSION_KEY);
+  await clean.close();
+  const shared =
+    copied.href === copied.address && /[#&]basis=b(&|$)/.test(copied.href) && copied.others.every((h) => /game=g4/.test(h) && /line=b/.test(h) && /basis=b/.test(h)) &&
+    got.whyOpen && got.whySection === "pools" && evidence(got) === evidence(sent) && sent.locks === 30 && ["Ironvale", "Kite"].every((n) => got.vaultG3.includes(n)) &&
+    Object.keys(cleanStored?.locked ?? {}).length === 0;
+
+  const owner = await openTab(context, base);
+  const own = driver(owner, mobile);
+  await own.lock();
+  const preview = await goHash(owner, new URL(copied.href).hash, () => window.__wargraph.state().whySection === "pools" && window.__wargraph.state().scenario === "g4");
+  const ownerStored = await own.stored();
+  await owner.keyboard.press("Escape");
+  await owner.waitForFunction(() => !document.querySelector("dialog.why").open, null, { timeout: 2000 }).catch(unlessTimeout);
+  const inPreview = await snapshot(owner);
+  const leave = owner.locator("[data-testid=leave-shared]");
+  if (await leave.isVisible()) await own.step("[data-testid=leave-shared]");
+  const home = await snapshot(owner);
+  const homeG4 = await own.step(scn("g4"));
+  await owner.close();
+  const keepsLocks =
+    evidence(preview) === evidence(sent) && JSON.stringify(ownerStored?.locked) === JSON.stringify({ g3: "a" }) && inPreview.shared === true && inPreview.lockDisabled && /shared link/i.test(inPreview.carry ?? "") &&
+    home.shared === false && home.scenario === "g3" && home.lockedBranch === "a" && homeG4.carry === "Continuing from locked Game 3 · Early tempo jungle" && !homeG4.lockDisabled;
+  return { sameTab, shared, keepsLocks };
+}
+
+async function printing(context, base, mobile) {
+  const page = await openTab(context, base);
+  const d = driver(page, mobile);
+  await d.step(stop("b"));
+  await d.lock();
+  const cRefusals = (await snapshot(page)).cardRefusals.c;
+  const open = await d.dossier();
+  const openPdf = await pdfText(page);
+  await d.act("dialog.dossier [data-action=close]");
+  await d.step("[data-testid=reset-session]");
+  const resetState = await snapshot(page);
+  const closedPdf = await pdfText(page);
+  const leftover = await page.evaluate(() => document.querySelector(".dossier-body").childElementCount);
+  const fresh = await d.dossier();
+  const freshPdf = await pdfText(page);
+  await fresh.close();
+  await page.close();
+  const openDossier =
+    openPdf.pages >= 1 && openPdf.has("Your selected line · locked") && openPdf.has("Branch B · Scaling front line: Ironvale · Kite · Halo · Fenwick") && openPdf.has("What Branch B costs · against Branch A") &&
+    openPdf.has("13 left · loses Sigil, Kite, Halo") && cRefusals.length > 0 && cRefusals.every((r) => openPdf.has(`Branch C · Off-meta flex: ${r}`)) && /your selected line · locked/i.test(open.text);
+  const afterReset =
+    !resetState.locked && resetState.lockedBranch === null && !closedPdf.has("Your selected line · locked") && !closedPdf.has("Locked Game 3 line") &&
+    closedPdf.has("Your selected line · preview, not locked") && closedPdf.has("Branch A · Early tempo jungle: Harrow · Strafe · Tidebell · Cairn") && closedPdf.text === freshPdf.text && leftover === 0;
+  return { openDossier, afterReset };
+}
+
+const visibleStatus = (page) => page.evaluate(() => document.querySelector(".stage").innerText.replace(/\s+/g, " "));
+
+async function failingStorage(context, base, mobile) {
+  const errors = [];
+  const page = await openTab(context, base, { errors });
+  const d = driver(page, mobile);
+  await d.step(stop("b"));
+  const full = await page.evaluate((key) => {
+    const used = window.sessionStorage.getItem(key).length;
+    window.sessionStorage.setItem("x", "z".repeat(5 * 1024 * 1024 - 1 - key.length - used));
+    try {
+      window.sessionStorage.setItem("y", "1");
+      return "has room";
+    } catch (error) {
+      return error.name;
+    }
+  }, SESSION_KEY);
+  const locked = await d.lock();
+  const status = await visibleStatus(page);
+  const stored = await d.stored();
+  const dossier = await d.dossier();
+  await dossier.close();
+  const g4 = await d.step(scn("g4"));
+  await d.step(scn("g3"));
+  const reset = await d.step("[data-testid=reset-session]");
+  const quota =
+    full === "QuotaExceededError" && locked.locked && locked.lockedBranch === "b" && /your selected line · locked/i.test(dossier.text) && Object.keys(stored?.locked ?? {}).length === 0 &&
+    /not saved/i.test(status) && !/draft saved in this tab/i.test(status) && g4.carry === "Continuing from locked Game 3 · Scaling front line" && reset.scenario === "g3" && reset.branch === "a" && !reset.locked && reset.lockedBranch === null && errors.length === 0;
+
+  await page.evaluate(() => {
+    window.sessionStorage.clear();
+    window.sessionStorage.setItem("x", "z".repeat(5 * 1024 * 1024 - 1));
+  });
+  await page.reload({ waitUntil: "commit" });
+  await page.waitForFunction(() => document.documentElement.dataset.ready === "true", null, { timeout: 4000 }).catch(unlessTimeout);
+  const cold = await d.step(stop("b"));
+  const coldLocked = await d.lock();
+  const coldG4 = await d.step(scn("g4"));
+  const coldStatus = await visibleStatus(page);
+  await page.close();
+  const quotaAtStart = cold.branch === "b" && coldLocked.locked && coldLocked.lockedBranch === "b" && coldG4.scenario === "g4" && coldG4.locks === 30 && /not saved/i.test(coldStatus) && !/draft saved in this tab/i.test(coldStatus) && errors.length === 0;
+
+  const blockedErrors = [];
+  const blockedPage = await openTab(context, base, {
+    errors: blockedErrors,
+    init: () => Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => { throw new DOMException("The operation is insecure.", "SecurityError"); } }),
+  });
+  const b = driver(blockedPage, mobile);
+  await b.step(stop("b"));
+  const bLocked = await b.lock();
+  const bStatus = await visibleStatus(blockedPage);
+  const bG4 = await b.step(scn("g4"));
+  await b.step(scn("g3"));
+  const bReset = await b.step("[data-testid=reset-session]");
+  await b.step(stop("b"));
+  await b.lock();
+  const bReloaded = await b.reload();
+  await blockedPage.close();
+  const blocked =
+    bLocked.locked && bLocked.lockedBranch === "b" && /not saved/i.test(bStatus) && !/draft saved in this tab/i.test(bStatus) && bG4.carry === "Continuing from locked Game 3 · Scaling front line" &&
+    !bReset.locked && bReset.lockedBranch === null && bReset.branch === "a" && !bReloaded.locked && bReloaded.lockedBranch === null && blockedErrors.length === 0;
+  return { quota, quotaAtStart, blocked };
+}
+
+async function drawerPolish(context, base, mobile) {
+  const page = await openTab(context, base);
+  const d = driver(page, mobile);
+  await d.act("[data-testid=why-open]");
+  await settledSheet(page);
+  const focused = () => page.evaluate(() => (document.activeElement?.closest(".why-switch") ? document.activeElement.dataset.branch : document.activeElement?.tagName ?? null));
+  const press = async (key) => {
+    const n = await page.evaluate(() => window.__wargraph.settle.length);
+    await page.keyboard.press(key);
+    await waitSettles(page, n + 1, 1500).catch(unlessTimeout);
+    return [(await snapshot(page)).branch, await focused()];
+  };
+  await page.focus(".why-switch [data-branch=b]");
+  const enter = await press("Enter");
+  const arrow = await press("ArrowLeft");
+  await page.focus(".why-switch [data-branch=c]");
+  const space = await press("Space");
+  const switchFocus = enter.join() === "b,b" && arrow.join() === "a,a" && space.join() === "c,c";
+
+  const tabInView = () => page.evaluate(() => {
+    const nav = document.querySelector(".why-nav").getBoundingClientRect();
+    const tab = document.querySelector(".why-nav a[aria-current]").getBoundingClientRect();
+    return tab.left >= nav.left - 0.5 && tab.right <= nav.right + 0.5;
+  });
+  const scrollTo = async (top, section) => {
+    await page.evaluate((y) => {
+      const body = document.querySelector(".why-body");
+      body.scrollTop = y === "end" ? body.scrollHeight : y;
+    }, top);
+    await page.waitForFunction((want) => window.__wargraph.state().whySection === want, section, { timeout: 2000 }).catch(unlessTimeout);
+    const st = await snapshot(page);
+    return [st.whySection, new URLSearchParams(st.hash.slice(1)).get("why"), await page.evaluate(() => document.querySelector(".why-nav a[aria-current]").dataset.section), await tabInView()].join();
+  };
+  await d.act(".why-nav a[data-section=draft]");
+  const bottom = await scrollTo("end", "strategists");
+  const top = await scrollTo(0, "draft");
+  await page.close();
+  const linked = await openTab(context, `${base}#why=pools&game=g4&line=b`);
+  await settledSheet(linked);
+  const landed = (await snapshot(linked)).whySection === "pools" && (await linked.evaluate(() => {
+    const nav = document.querySelector(".why-nav").getBoundingClientRect();
+    const tab = document.querySelector(".why-nav a[aria-current]").getBoundingClientRect();
+    return tab.left >= nav.left - 0.5 && tab.right <= nav.right + 0.5;
+  }));
+  await linked.close();
+  const activeTab = landed && bottom === "strategists,strategists,strategists,true" && top === "draft,draft,draft,true";
+
+  const doc = await openTab(context, base);
+  const dd = driver(doc, mobile);
+  const widths = [];
+  for (const moves of [[stop("b")], [scn("g4")]]) {
+    for (const move of moves) await dd.step(move);
+    const opened = await dd.dossier();
+    widths.push(await doc.evaluate(() => [".dossier-body", ".dossier-doc"].map((sel) => {
+      const el = document.querySelector(sel);
+      return el.scrollWidth - el.clientWidth;
+    })));
+    await opened.close();
+  }
+  await doc.close();
+  const dossierFits = widths.flat().every((extra) => extra <= 0);
+  return { switchFocus, activeTab, dossierFits, widths };
+}
+
 const SMALLEST_TEXT = `(() => {
   let smallest = Infinity;
   let smallestText = "";
@@ -471,6 +710,10 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
   const layCleared = await layout(page);
   const persist = await persistence(page, d, proofShot("dossier-after-reload"));
   const deep = await deepLink(context, base);
+  const links = await evidenceLinks(context, base, size.mobile);
+  const print = await printing(context, base, size.mobile);
+  const storage = await failingStorage(context, base, size.mobile);
+  const drawer = await drawerPolish(context, base, size.mobile);
   const keyboardReach = await reachByTab(page, ['.toplinks a[href="/results"]', '.toplinks a[href="/verified"]']);
   const videoPath = video ? await page.video()?.path() : null;
   await context.close();
@@ -547,6 +790,17 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     reset: persist.resetPass,
     whySheet: sheet.pass,
     deepLink: deep,
+    sameTabLink: links.sameTab,
+    sharedLinkCarriesBasis: links.shared,
+    sharedLinkKeepsLocks: links.keepsLocks,
+    printOpenDossier: print.openDossier,
+    printAfterReset: print.afterReset,
+    storageFull: storage.quota,
+    storageFullAtStart: storage.quotaAtStart,
+    storageBlocked: storage.blocked,
+    switchKeepsFocus: drawer.switchFocus,
+    activeSectionTab: drawer.activeTab,
+    dossierFits: drawer.dossierFits,
     lockWhy: snapC.lockWhy !== null && snapC.lockWhy.includes(snapC.refusals[0]) && snapA.lockWhy === null,
     consequence: [initial, snapB, g4A].every((s) => /^Today · CV first dragon \d+–\d+% in similar simulated drafts, against \d+–\d+% on [ABC] \| Game \d(, if it happens)? · CV keeps \d+ comfort picks \([ABC]: \d+\) · HF keeps \d+ \([ABC]: \d+\)$/.test(s.consequence)) && snapC.consequence.startsWith(`Today · no first-dragon estimate · ${snapC.refusals[0]}`),
     evidenceLinks: keyboardReach && [lay0, layG4].every((l) => l.evidenceLinks),
