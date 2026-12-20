@@ -133,8 +133,9 @@ test("a link that names only a game keeps the line already picked there", () => 
   assert.equal(snapshot(mine), JSON.stringify({ scenario: "g4", selected: { g3: "a", g4: "c" }, locked: {} }));
 });
 
+const open = (hash: string, current: Session, mine: Session) => openLink(parseLink(hash), current, mine, SCENARIOS, lockable);
+
 test("a refused link leaves any earlier preview and lands on your own draft", () => {
-  const open = (hash: string, current: Session, mine: Session) => openLink(parseLink(hash), current, mine, SCENARIOS, lockable);
   for (const hash of [...BAD_LINKS, "#line=z"]) {
     const mine = own([["g3", "a", true]]);
     const before = snapshot(mine);
@@ -151,4 +152,22 @@ test("a refused link leaves any earlier preview and lands on your own draft", ()
   const moved = open("#line=c", preview, mine);
   assert.deepEqual([moved.refused, moved.session === preview, preview.selected.get("g4")], [false, true, "c"]);
   assert.deepEqual(open("", preview, mine), { session: preview, refused: false });
+});
+
+test("a lock or a basis that names no game is refused, while a section or a line alone still moves the draft on screen", () => {
+  const shared = "#why=pools&game=g4&line=b&basis=b&lock=a";
+  for (const hash of ["#why=pools&lock=c", "#why=pools&lock=a", "#why=macro&line=c&basis=z", "#why=pools&basis=b"]) {
+    const mine = own([["g3", "a", true]]);
+    const before = snapshot(mine);
+    const preview = open(shared, mine, mine).session;
+    assert.notEqual(preview, mine, "the first link is a preview of someone else's draft");
+    const after = open(hash, preview, mine);
+    assert.deepEqual([after.refused, after.session === mine], [true, true], hash);
+    assert.equal(snapshot(mine), before, hash);
+  }
+  const mine = own([["g3", "a", true]]);
+  const preview = open(shared, mine, mine).session;
+  assert.deepEqual(open("#why=macro", preview, mine), { session: preview, refused: false });
+  const moved = open("#why=macro&line=c", preview, mine);
+  assert.deepEqual([moved.refused, moved.session === preview, preview.selected.get("g4")], [false, true, "c"]);
 });

@@ -64,12 +64,14 @@ export function followLink(link: Link, own: Session, scenarios: readonly Scenari
 }
 
 export function openLink(link: Link, current: Session, own: Session, scenarios: readonly Scenario[], lockable: Lockable): { session: Session; refused: boolean } {
+  const refused = { session: own, refused: true };
   if (link.game !== null) {
     const target = followLink(link, own, scenarios, lockable);
-    return target ? { session: target, refused: false } : { session: own, refused: true };
+    return target ? { session: target, refused: false } : refused;
   }
+  if (link.basis !== null || link.lock !== null) return refused;
   if (link.line === null) return { session: current, refused: false };
-  if (!current.branches.get(current.scenario)!.includes(link.line)) return { session: own, refused: true };
+  if (!current.branches.get(current.scenario)!.includes(link.line)) return refused;
   selectBranch(current, link.line);
   return { session: current, refused: false };
 }

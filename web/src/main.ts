@@ -115,7 +115,7 @@ const evalOf = (room: Room, b: Branch) => {
 };
 
 const LINK_REFUSED = "That link does not match this series · showing your own draft.";
-const RESET_REFUSED = "Saved draft not cleared · a reload brings it back.";
+const RESET_REFUSED = "Couldn't clear tab storage. A saved draft may return on reload.";
 
 function applyLink(link: Link): string | null {
   const opened = openLink(link, session, own, SCENARIOS, lockable);
@@ -613,6 +613,16 @@ function openWhy(section: string) {
   writeLink(currentSection);
 }
 
+function landLink(link: Link, refused: boolean) {
+  const dialog = whyDialog();
+  if (link.why !== null && !refused) {
+    openWhy(link.why || SECTIONS[0][0]);
+    return;
+  }
+  if (dialog.open) dialog.close();
+  if (refused) writeLink(null);
+}
+
 function wireWhy() {
   const dialog = whyDialog();
   $<HTMLButtonElement>("[data-testid=why-open]").addEventListener("click", () => openWhy(SECTIONS[0][0]));
@@ -641,8 +651,7 @@ function wireWhy() {
     syncState();
     renderScenario();
     repaint(performance.now());
-    if (link.why !== null) openWhy(link.why || SECTIONS[0][0]);
-    else if (dialog.open) dialog.close();
+    landLink(link, refused !== null);
   });
 }
 
@@ -790,6 +799,6 @@ wireRail();
 wireScenarios();
 wireWhy();
 wireActions();
-if (opening.why !== null) openWhy(opening.why || SECTIONS[0][0]);
+landLink(opening, openingRefused !== null);
 probe.ready = performance.now();
 document.documentElement.dataset.ready = "true";

@@ -131,7 +131,7 @@ export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[
   <section><h3>Fearless vault · ${vault.length} picks</h3><p>${vault.map(esc).join(", ")}</p></section>
   <footer>Invented teams, champions and games. No match data, no Riot assets.</footer>
 </article>`;
-  const document = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>WARGRAPH series prep · Game ${s.game.number}</title><style>${PRINT_CSS}</style></head><body>${body}</body></html>`;
+  const document = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WARGRAPH series prep · Game ${s.game.number}</title><style>${PRINT_CSS}</style></head><body>${body}</body></html>`;
   return { body, document, filename: `wargraph-series-prep-g${s.game.number}-branch-${chosen.branch.id}.html`, refusals };
 }
 

@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { chromium } from "playwright";
+import { layout, sheetLayout, warned, warning } from "./measure.mjs";
 import { serve } from "./serve.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -73,6 +74,10 @@ const p95 = (xs) => {
 const round = (x) => (x === null || x === undefined ? null : Math.round(x * 10) / 10);
 
 const SESSION_KEY = "wargraph.session.v1";
+const LINK_REFUSED = "That link does not match this series · showing your own draft.";
+const RESET_REFUSED = "Couldn't clear tab storage. A saved draft may return on reload.";
+const TEAMS = ["Cirrus Vanguard", "Halcyon Forge"];
+const ROLE_ROWS = [["Top", "TOP"], ["Jungle", "JNG"], ["Mid", "MID"], ["Bot", "BOT"], ["Support", "SUP"]];
 const stop = (b) => `.rail .stop[data-branch=${b}]`;
 const scn = (id) => `.scenarios .scn[data-scenario=${id}]`;
 
@@ -355,6 +360,55 @@ async function evidenceLinks(context, base, mobile) {
   return { sameTab, shared, keepsLocks, sameComparison, refusedLeavesPreview };
 }
 
+async function refusedLinks(context, base, mobile) {
+  const shared = "#why=pools&game=g4&line=b&basis=b&lock=a";
+  const inPreview = () => window.__wargraph.state().shared && window.__wargraph.state().whySection === "pools";
+  const refusal = () => window.__wargraph.state().notice !== null;
+  const owner = await openTab(context, base);
+  const d = driver(owner, mobile);
+  await d.lock();
+  await d.step(scn("g4"));
+  await d.step(stop("b"));
+  const preview = await goHash(owner, shared, inPreview);
+  const heading = () => owner.evaluate(() => document.querySelector(".why-line").textContent);
+  const previewHeading = await heading();
+  const refused = await goHash(owner, "#why=pools&game=g4&line=b&basis=b&lock=c", refusal);
+  const seen = await warning(owner);
+  const sameHeading =
+    preview.whyOpen && preview.hash === shared && preview.vaultG3.includes("Ironvale") && !preview.vaultG3.includes("Harrow") &&
+    refused.scenario === "g4" && refused.branch === "b" && refused.vaultG3.includes("Harrow") && !refused.vaultG3.includes("Ironvale") && (await heading()) === previewHeading;
+  const landed = (st, w) => st.notice === LINK_REFUSED && !st.shared && !st.whyOpen && st.hash === "" && warned(w);
+  const onChange = sameHeading && landed(refused, seen) && refused.carry === "Continuing from locked Game 3 · Early tempo jungle" && JSON.stringify(await d.stored().then((x) => x?.locked)) === JSON.stringify({ g3: "a" });
+
+  const missing = [];
+  for (const hash of ["#why=pools&lock=c", "#why=macro&line=c&basis=z"]) {
+    await goHash(owner, shared, inPreview);
+    missing.push(landed(await goHash(owner, hash, refusal), await warning(owner)));
+  }
+  await goHash(owner, shared, inPreview);
+  const section = await goHash(owner, "#why=macro", () => window.__wargraph.state().whySection === "macro");
+  const line = await goHash(owner, "#why=macro&line=c", () => window.__wargraph.state().branch === "c");
+  await owner.close();
+  const plainMoves = section.shared && section.whyOpen && section.branch === "b" && section.notice === null && line.shared && line.whyOpen && line.branch === "c" && line.hash === "#why=macro&game=g4&line=c&basis=b&lock=a";
+
+  const cold = await openTab(context, `${base}#why=pools&game=g4&line=b&basis=b&lock=c`);
+  const onLoad = landed(await snapshot(cold), await warning(cold));
+  await cold.close();
+  return { warns: onChange && onLoad, withoutGame: missing.every(Boolean) && plainMoves };
+}
+
+async function downloaded(context, file) {
+  const page = await context.newPage();
+  await page.goto(pathToFileURL(file).href);
+  const seen = await page.evaluate(() => {
+    const text = (el) => el.innerText.replace(/\s+/g, " ").trim();
+    const [head, ...rows] = [...document.querySelectorAll(".pools-t tr")].map((tr) => [...tr.cells].map(text));
+    return { width: innerWidth, scale: visualViewport.scale, scrollWidth: document.scrollingElement.scrollWidth, tableFont: parseFloat(getComputedStyle(document.querySelector("td")).fontSize), head, rows };
+  });
+  await page.close();
+  return seen;
+}
+
 async function printing(context, base, mobile) {
   const page = await openTab(context, base);
   const d = driver(page, mobile);
@@ -435,13 +489,15 @@ async function failingStorage(context, base, mobile) {
   const bG4 = await b.step(scn("g4"));
   await b.step(scn("g3"));
   const bReset = await b.step("[data-testid=reset-session]");
+  const bWarning = await warning(blockedPage);
+  const bLay = await layout(blockedPage);
   await b.step(stop("b"));
   await b.lock();
   const bReloaded = await b.reload();
   await blockedPage.close();
   const blocked =
     bLocked.locked && bLocked.lockedBranch === "b" && /not saved/i.test(bStatus) && !/draft saved in this tab/i.test(bStatus) && bG4.carry === "Continuing from locked Game 3 · Scaling front line" &&
-    !bReset.locked && bReset.lockedBranch === null && bReset.branch === "a" && !bReloaded.locked && bReloaded.lockedBranch === null && blockedErrors.length === 0;
+    !bReset.locked && bReset.lockedBranch === null && bReset.branch === "a" && bReset.notice === RESET_REFUSED && warned(bWarning) && bLay.clipped.length === 0 && bLay.covered === 0 && bLay.stageScroll <= 1 && !bReloaded.locked && bReloaded.lockedBranch === null && blockedErrors.length === 0;
 
   const deniedErrors = [];
   const denied = await openTab(context, base, {
@@ -450,6 +506,7 @@ async function failingStorage(context, base, mobile) {
       for (const method of ["setItem", "removeItem"]) {
         const real = Storage.prototype[method];
         Storage.prototype[method] = function (...args) {
+          window.__storageWrites = (window.__storageWrites ?? 0) + 1;
           if (window.__denyStorage) throw new DOMException("The operation is insecure.", "SecurityError");
           return real.apply(this, args);
         };
@@ -464,14 +521,16 @@ async function failingStorage(context, base, mobile) {
   });
   const nReset = await n.step("[data-testid=reset-session]");
   const nStatus = await visibleStatus(denied);
+  const nWarning = await warning(denied);
   const nLay = await layout(denied);
   const nReloaded = await n.reload();
+  const reloadWrites = await denied.evaluate(() => window.__storageWrites ?? 0);
   await denied.close();
   const resetRefused =
-    nReset.branch === "a" && !nReset.locked && nReset.lockedBranch === null && nReset.saved && nReset.notice === "Saved draft not cleared · a reload brings it back." && !/series reset/i.test(nStatus) &&
+    nReset.branch === "a" && !nReset.locked && nReset.lockedBranch === null && nReset.saved && nReset.notice === RESET_REFUSED && warned(nWarning) && !/series reset/i.test(nStatus) &&
     /not saved · tab storage is blocked/i.test(nStatus) && nLay.clipped.length === 0 && nLay.covered === 0 && nLay.stageScroll <= 1 &&
     nReloaded.branch === "b" && nReloaded.locked && nReloaded.lockedBranch === "b" && nReloaded.unsaved === null && deniedErrors.length === 0;
-  return { quota, quotaAtStart, blocked, resetRefused };
+  return { quota, quotaAtStart, blocked, resetRefused, reloadWritesNothing: reloadWrites === 0 };
 }
 
 async function drawerPolish(context, base, mobile) {
@@ -536,124 +595,6 @@ async function drawerPolish(context, base, mobile) {
   await doc.close();
   const dossierFits = widths.flat().every((extra) => extra <= 0);
   return { switchFocus, activeTab, dossierFits, widths };
-}
-
-const SMALLEST_TEXT = `(() => {
-  let smallest = Infinity;
-  let smallestText = "";
-  const walker = document.createTreeWalker(document.querySelector("#app"), NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.textContent.trim()) continue;
-    const el = node.parentElement;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-    if (!rects.length) continue;
-    const cs = getComputedStyle(el);
-    if (!el.checkVisibility() || cs.visibility === "hidden" || Number(cs.opacity) === 0) continue;
-    let size = parseFloat(cs.fontSize);
-    if (el instanceof SVGElement) {
-      const m = el.getScreenCTM();
-      size *= Math.hypot(m.a, m.b);
-    }
-    if (size < smallest) {
-      smallest = size;
-      smallestText = node.textContent.trim().slice(0, 30);
-    }
-  }
-  return { size: smallest, text: smallestText };
-})()`;
-
-async function layout(page) {
-  const smallest = await page.evaluate(SMALLEST_TEXT);
-  return page.evaluate(({ minFont, smallest }) => {
-    const all = (sel) => [...document.querySelectorAll(sel)];
-    const sizes = (sel) => all(sel).filter((el) => el.checkVisibility()).map((el) => {
-      const r = el.getBoundingClientRect();
-      return Math.min(r.width, r.height);
-    });
-    const least = (sel) => Math.min(...sizes(sel));
-    const stage = document.querySelector(".stage");
-    const inView = (el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight + 0.5 && r.right <= innerWidth + 0.5;
-    };
-    const clipped = [".rail", ".cost", ".actions"].filter((sel) => {
-      const el = document.querySelector(sel);
-      return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1 || !inView(el);
-    }).concat(["[data-testid=hero-title]", "[data-testid=reset-session]", "[data-testid=carry]"].filter((sel) => {
-      const el = document.querySelector(sel);
-      return el.checkVisibility() && (!inView(el) || el.scrollWidth > el.clientWidth + 1);
-    }));
-    const actions = document.querySelector(".actions").getBoundingClientRect();
-    const covered = all(".cost tbody td, .cost-note, .rail .stop").filter((el) => {
-      const r = el.getBoundingClientRect();
-      return getComputedStyle(document.querySelector(".actions")).position === "sticky" && r.bottom > actions.top + 0.5;
-    }).length;
-    return {
-      targets: {
-        stops: least(".rail .stop"),
-        prep: least("[data-testid=prep-line]"),
-        lock: least("[data-testid=lock-line]"),
-        why: least("[data-testid=why-open]"),
-        reset: least("[data-testid=reset-session]"),
-        scenarios: least(".scenarios .scn"),
-        evidence: least(".toplinks a"),
-        home: least(".topbar .brand"),
-      },
-      evidenceLinks: (() => {
-        const links = all(".toplinks a");
-        const hrefs = links.map((a) => a.getAttribute("href")).join(" ");
-        return hrefs === "/results /verified" && links.every((a) => {
-          const r = a.getBoundingClientRect();
-          return a.checkVisibility() && a.getAttribute("aria-label") && /^(Backtest|Judges)$/.test(a.innerText.trim()) && r.left >= 0 && r.right <= innerWidth && r.top >= 0;
-        });
-      })(),
-      decision: all(".rail .stop").length === 3 && all(".rail .stop").every(inView) && all(".rail .stop-refusal").every(inView) && all(".cost tbody td").every(inView) && ["lock-line", "prep-line", "why-open"].every((id) => inView(document.querySelector(`[data-testid=${id}]`))),
-      evidenceHidden: all(".vault .lock, .draft .pick, .pools td, .macro .schem").every((el) => !el.checkVisibility()),
-      stageScroll: stage.scrollHeight - stage.clientHeight,
-      overflowX: document.scrollingElement.scrollWidth - innerWidth,
-      pageScroll: document.scrollingElement.scrollHeight - innerHeight,
-      covered,
-      clipped,
-      minFont: { ...smallest, pass: smallest.size >= minFont },
-    };
-  }, { minFont: BARS.phoneFont, smallest });
-}
-
-async function sheetLayout(page) {
-  const smallest = await page.evaluate(SMALLEST_TEXT);
-  return page.evaluate(({ smallest }) => {
-    const all = (sel) => [...document.querySelectorAll(sel)];
-    const dialog = document.querySelector("dialog.why");
-    const body = dialog.querySelector(".why-body");
-    const frame = dialog.getBoundingClientRect();
-    const least = (sel) => Math.min(...all(sel).filter((el) => el.checkVisibility()).map((el) => Math.min(el.getBoundingClientRect().width, el.getBoundingClientRect().height)));
-    const current = dialog.querySelector(".why-nav a[aria-current]")?.dataset.section;
-    const section = body.querySelector(`[data-section=${current}]`);
-    const view = body.getBoundingClientRect();
-    const top = section.getBoundingClientRect().top;
-    const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 1;
-    const labels = (() => {
-      const boxes = all(".schem-box .lbl").filter((el) => el.checkVisibility()).map((el) => ({ text: el.textContent, r: el.getBoundingClientRect(), px: parseFloat(getComputedStyle(el).fontSize) }));
-      const overlap = boxes.some((a, i) => boxes.some((b, j) => j > i && a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom));
-      const texts = boxes.map((b) => b.text);
-      return { count: boxes.length, minPx: Math.min(...boxes.map((b) => b.px)), overlap, lanes: ["TOP", "MID", "BOT"].every((t) => texts.includes(t)) };
-    })();
-    const header = document.querySelector(".macro .sub.keep");
-    return {
-      contents:
-        all(".vault .lock").length === 20 && all(".draft .pick").length === 10 && all(".pools thead th").length === 3 &&
-        all(".pools tbody th[scope=row]").map((th) => th.textContent.trim()).join(",") === "Top,Jungle,Mid,Bot,Support" &&
-        all(".why-nav a").map((a) => a.dataset.section).join(",") === "draft,answer,vault,macro,pools" && all(".why-switch [data-branch]").length === 3,
-      fits: frame.left >= 0 && frame.right <= innerWidth + 0.5 && frame.bottom <= innerHeight + 0.5 && body.scrollWidth <= body.clientWidth + 1 && all(".why-body > section").every((el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= frame.right + 0.5) && document.scrollingElement.scrollWidth <= innerWidth + 1,
-      sectionInView: top < view.bottom && (atEnd || Math.abs(top - view.top - parseFloat(getComputedStyle(body).paddingTop)) <= 2),
-      labels,
-      macroHeader: Boolean(header) && header.textContent === "First Dragon & 14m Gold" && header.scrollWidth <= header.clientWidth + 1 && header.getBoundingClientRect().right <= document.querySelector(".macro").getBoundingClientRect().right,
-      targets: { nav: least(".why-nav a"), close: least(".why-close"), lines: least(".why-switch [data-branch]") },
-      minFont: smallest,
-    };
-  }, { smallest });
 }
 
 async function trial(browser, base, size, index, shotsDir, downloadsDir, video) {
@@ -767,6 +708,8 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
   const persist = await persistence(page, d, proofShot("dossier-after-reload"));
   const deep = await deepLink(context, base);
   const links = await evidenceLinks(context, base, size.mobile);
+  const refusedLink = await refusedLinks(context, base, size.mobile);
+  const file = await downloaded(context, saved);
   const print = await printing(context, base, size.mobile);
   const storage = await failingStorage(context, base, size.mobile);
   const drawer = await drawerPolish(context, base, size.mobile);
@@ -781,11 +724,16 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     return [key, v];
   }));
   const cRefusals = snapC.cardRefusals.c;
+  const teamColumns = TEAMS.every((team, t) => {
+    const col = file.head.indexOf(`Game 4 · ${team}`);
+    return col > 0 && ROLE_ROWS.every(([label, role], i) => file.rows[i]?.[0] === label && file.rows[i][col] === ((pools[`g4${role}`] ?? "").split("|")[t].split(",").filter(Boolean).join(", ") || "none left"));
+  });
   const dossier = {
     chosenLine: plain.includes(finalState.coachLine) && plain.includes("Your selected line · preview, not locked") && plain.includes("Branch A · Early tempo jungle"),
     simulatedCohort: !/historical/i.test(plain),
     alternatives: ["Scaling front line", "Off-meta flex"].every((s) => plain.includes(s)) && !/Early-Tempo|Scaling Teamfight|Pool-Starvation|Referee|nodes searched/.test(plain),
-    pools: plain.includes("Comfort picks left by role") && (pools.g4JNG ?? "").split("|")[0].split(",").filter(Boolean).every((n) => plain.includes(n)),
+    pools: plain.includes("Comfort picks left by role") && file.rows.length === ROLE_ROWS.length && teamColumns,
+    deviceWidth: file.width === size.width && file.scale === 1 && file.scrollWidth <= size.width && file.tableFont >= BARS.phoneFont,
     macro: plain.includes("First Dragon by 14:00") && Boolean(finalState.macro) && (finalState.macro.match(/\d+–\d+%/g) ?? []).every((b) => plain.includes(b)),
     source: plain.includes("Evidence source: <strong>Simulated series</strong>"),
     cost: plain.includes("What Branch A costs · against Branch B") && plain.includes("16 left · spends Cairn, Harrow, Strafe, Tidebell") && plain.includes("13 left · loses Sigil, Kite, Halo"),
@@ -849,12 +797,15 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     sharedLinkKeepsLocks: links.keepsLocks,
     sharedLinkSameComparison: links.sameComparison,
     refusedLinkLeavesPreview: links.refusedLeavesPreview,
+    refusedLinkWarnsUncovered: refusedLink.warns,
+    linkWithoutGameRefused: refusedLink.withoutGame,
     printOpenDossier: print.openDossier,
     printAfterReset: print.afterReset,
     storageFull: storage.quota,
     storageFullAtStart: storage.quotaAtStart,
     storageBlocked: storage.blocked,
     resetRefusedWarns: storage.resetRefused,
+    reloadWritesNothing: storage.reloadWritesNothing,
     switchKeepsFocus: drawer.switchFocus,
     activeSectionTab: drawer.activeTab,
     dossierFits: drawer.dossierFits,
@@ -867,7 +818,7 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     noScroll: lays.every((l) => l.stageScroll <= 1 && l.pageScroll <= 1),
     noOverflowX: lays.every((l) => l.overflowX <= 0),
     targets: !size.mobile || ([lay0, layC, layG4, layLocked].every((l) => Object.values(l.targets).every((v) => v >= BARS.target)) && dossierTargets >= BARS.target && [sheet.lay, sheet.poolsLay].every((l) => Object.values(l.targets).every((v) => v >= BARS.target))),
-    phoneFont: !size.mobile || ([...lays].every((l) => l.minFont.pass) && [sheet.lay, sheet.macroLay, sheet.poolsLay].every((l) => l.minFont.size >= BARS.phoneFont)),
+    phoneFont: !size.mobile || (lays.every((l) => l.minFont.size >= BARS.phoneFont) && [sheet.lay, sheet.macroLay, sheet.poolsLay].every((l) => l.minFont.size >= BARS.phoneFont)),
     noErrors: errors.length === 0,
     noExternal: external.length === 0,
   };

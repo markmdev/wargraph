@@ -115,8 +115,10 @@ export function resetSession(s: Session, store: GuardedStore): StorageFailure | 
   return store.failure;
 }
 
+const serialize = (s: Session) => JSON.stringify({ v: VERSION, scenario: s.scenario, selected: Object.fromEntries(s.selected), locked: Object.fromEntries(s.locked) });
+
 export function saveSession(s: Session, store: SessionStore) {
-  store.setItem(SESSION_KEY, JSON.stringify({ v: VERSION, scenario: s.scenario, selected: Object.fromEntries(s.selected), locked: Object.fromEntries(s.locked) }));
+  store.setItem(SESSION_KEY, serialize(s));
 }
 
 const record = (x: unknown): Record<string, unknown> | null => (typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : null);
@@ -155,6 +157,6 @@ export function restoreSession(scenarios: readonly Scenario[], store: SessionSto
     break;
   }
   if (typeof data.scenario === "string" && s.order.includes(data.scenario)) s.scenario = data.scenario;
-  saveSession(s, store);
+  if (serialize(s) !== raw) saveSession(s, store);
   return s;
 }

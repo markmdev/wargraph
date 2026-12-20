@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHAMPIONS, ROLES } from "../src/champions.ts";
+import { CHAMPIONS, ROLES, ROLE_LABEL } from "../src/champions.ts";
 import { buildDossier, laterGameNote } from "../src/dossier.ts";
 import { checkSeries, locksBefore, picksOf } from "../src/fearless.ts";
 import { THEM, US } from "../src/history.ts";
@@ -266,4 +266,36 @@ test("Game 3 states no Game 5 pool, and every pool stated is the pool that path'
       for (const n of spent) assert.ok(!new RegExp(`\\b${n}\\b`).test(names), `${id}: ${n} is spent but listed for Game 5`);
     }
   }
+});
+
+function poolColumns(html: string): Record<string, Record<string, string>> {
+  const table = html.match(/<table class="pools-t">(.*?)<\/table>/s)![1];
+  const [head, ...rows] = [...table.matchAll(/<tr>(.*?)<\/tr>/gs)].map((tr) => [...tr[1].matchAll(/<t[hd]>(.*?)<\/t[hd]>/gs)].map((cell) => plain(cell[1]).trim()));
+  return Object.fromEntries([US, THEM].map((team) => {
+    const columns = head.flatMap((title, i) => (title.endsWith(` · ${team}`) ? [i] : []));
+    assert.equal(columns.length, 1, `one pool column is headed ${team}`);
+    return [team, Object.fromEntries(rows.map((row) => [row[0], row[columns[0]]]))];
+  }));
+}
+
+test("each team's dossier pool column lists that team's own comfort picks, role by role", () => {
+  for (const { id, room, evals } of rooms()) {
+    for (const chosen of evals) {
+      const gone = new Set([...room.locks, ...picksOf(chosen.projection.actions).map((a) => a.champion)]);
+      const printed = poolColumns(buildDossier(room, chosen, evals.filter((e) => e !== chosen), null).document);
+      for (const team of [US, THEM]) {
+        const left = Object.fromEntries(ROLES.map((r) => [ROLE_LABEL[r], world.pools[team][r].filter((n) => !gone.has(n)).join(", ") || "none left"]));
+        assert.deepEqual(printed[team], left, `${id}/${chosen.branch.id}: the column headed ${team}`);
+      }
+      assert.notDeepEqual(printed[US], printed[THEM], `${id}/${chosen.branch.id}`);
+    }
+  }
+});
+
+test("the downloaded dossier declares the device viewport its phone rules depend on", () => {
+  const room = openRoom(world, S3);
+  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
+  const head = buildDossier(room, a, [b, c], null).document.match(/<head>(.*?)<\/head>/s)![1];
+  assert.ok(head.includes('<meta name="viewport" content="width=device-width, initial-scale=1">'));
+  assert.match(head, /@media \(max-width:600px\)/);
 });

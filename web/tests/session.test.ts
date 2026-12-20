@@ -232,6 +232,31 @@ test("reading a blocked or empty tab writes nothing, so a fresh draft carries no
   assert.equal(writes, 0);
 });
 
+test("reloading a valid saved draft writes nothing, so a tab that refuses writes still shows it as saved", () => {
+  const { store: backing, raw } = tab();
+  const s = openSession(SCENARIOS);
+  selectBranch(s, "b");
+  lockCurrent(s);
+  switchScenario(s, "g4");
+  selectBranch(s, "b");
+  lockCurrent(s);
+  saveSession(s, backing);
+  const saved = raw();
+  let writes = 0;
+  const counting = guardStore(() => ({ ...backing, setItem: (k, v) => void (writes++, backing.setItem(k, v)), removeItem: (k) => void (writes++, backing.removeItem(k)) }));
+  assert.deepEqual(snapshot(restoreSession(SCENARIOS, counting, anyLine)), snapshot(s));
+  assert.equal(writes, 0);
+  assert.equal(raw(), saved);
+  const readOnly = guardStore(() => ({ ...backing, setItem: refuses("SecurityError") }));
+  assert.equal(view(restoreSession(SCENARIOS, readOnly, anyLine)), "g4bL");
+  assert.equal(readOnly.failure, null, "nothing needed saving, so nothing is unsaved");
+  const repaired = tab(payload({ selected: { g3: "z", g4: "b" } }));
+  const repairing = guardStore(() => ({ ...repaired.store, setItem: (k, v) => void (writes++, repaired.store.setItem(k, v)) }));
+  restoreSession(SCENARIOS, repairing, anyLine);
+  assert.equal(writes, 1, "a record that had to be repaired is still saved back");
+  assert.deepEqual(JSON.parse(repaired.raw()!).selected, { g3: "a", g4: "b" });
+});
+
 test("only storage refusals are absorbed; a programming error still surfaces", () => {
   const store = guardStore(() => {
     throw new TypeError("not a storage problem");
