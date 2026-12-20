@@ -68,7 +68,6 @@ export interface Branch {
   id: "a" | "b" | "c";
   letter: string;
   name: string;
-  intent: string;
   now: [string, Role][];
   later: { role: Role; prefer: string[] }[];
 }
@@ -125,7 +124,6 @@ const G3_SCENARIO: Scenario = {
       id: "a",
       letter: "A",
       name: "Early tempo jungle",
-      intent: "Harrow + Strafe now · contest the first dragon",
       now: [["Harrow", "JNG"], ["Strafe", "BOT"]],
       later: [
         { role: "SUP", prefer: ["Tidebell", "Vigil", "Bulwark"] },
@@ -136,7 +134,6 @@ const G3_SCENARIO: Scenario = {
       id: "b",
       letter: "B",
       name: "Scaling front line",
-      intent: "Ironvale + Kite now · take their comfort carries",
       now: [["Ironvale", "TOP"], ["Kite", "BOT"]],
       later: [
         { role: "SUP", prefer: ["Halo", "Bulwark", "Vigil"] },
@@ -147,7 +144,6 @@ const G3_SCENARIO: Scenario = {
       id: "c",
       letter: "C",
       name: "Off-meta flex",
-      intent: "Lantern to jungle + Strafe · untested role swap",
       now: [["Lantern", "JNG"], ["Strafe", "BOT"]],
       later: [
         { role: "SUP", prefer: ["Bulwark", "Vigil", "Tidebell"] },
@@ -183,7 +179,6 @@ const G4_SCENARIO: Scenario = {
       id: "a",
       letter: "A",
       name: "Tempo bot side",
-      intent: "Nettle + Dart now · take the first dragon and end it",
       now: [["Nettle", "JNG"], ["Dart", "BOT"]],
       later: [
         { role: "SUP", prefer: ["Vigil", "Bulwark", "Halo"] },
@@ -194,7 +189,6 @@ const G4_SCENARIO: Scenario = {
       id: "b",
       letter: "B",
       name: "Front line and peel",
-      intent: "Ironvale + Volley now · play for 25-minute fights",
       now: [["Ironvale", "TOP"], ["Volley", "BOT"]],
       later: [
         { role: "SUP", prefer: ["Bulwark", "Halo", "Vigil"] },
@@ -205,7 +199,6 @@ const G4_SCENARIO: Scenario = {
       id: "c",
       letter: "C",
       name: "Off-meta flex",
-      intent: "Vigil to top + Dart · untested role swap",
       now: [["Vigil", "TOP"], ["Dart", "BOT"]],
       later: [
         { role: "SUP", prefer: ["Bulwark", "Halo", "Cantor"] },

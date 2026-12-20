@@ -1,6 +1,6 @@
 import { CHAMPIONS, ROLES, ROLE_LABEL, playsRole, type Role } from "./champions.ts";
 import { bandText, bucketCount } from "./cohort.ts";
-import { DRAFT_ORDER, checkDraft, legalNow, locksBefore, other, stepAt, type Action, type Side, type Verdict } from "./fearless.ts";
+import { DRAFT_ORDER, checkDraft, legalNow, locksBefore, other, picksOf, stepAt, type Action, type Side, type Verdict } from "./fearless.ts";
 import { buildHistory, THEM, US, type History, type HistoryGame } from "./history.ts";
 import { baselineCohort, macroCohort, type MacroCohort } from "./macro.ts";
 import { fitPolicy, predictPick, teamRate, type Candidate, type Policy } from "./policy.ts";
@@ -89,7 +89,7 @@ export interface Projection {
   verdict: Verdict;
 }
 
-export function openRoles(actions: readonly Action[], side: Side): Role[] {
+function openRoles(actions: readonly Action[], side: Side): Role[] {
   return ROLES.filter((r) => !actions.some((a) => a.kind === "pick" && a.side === side && a.role === r));
 }
 
@@ -162,36 +162,27 @@ export interface PoolCell {
 
 export interface PoolColumn {
   game: number;
-  current: boolean;
   conditional: boolean;
   cells: Record<Role, PoolCell>;
 }
 
-function greedyGame(world: World, locks: Set<string>): string[] {
-  const taken: string[] = [];
-  for (const role of ROLES) {
-    for (const team of [US, THEM]) {
-      const pick = world.pools[team][role].find((n) => !locks.has(n) && !taken.includes(n));
-      if (pick) taken.push(pick);
-    }
-  }
-  return taken;
+export interface Pools {
+  now: PoolColumn;
+  next: PoolColumn | null;
 }
 
-export function pools(room: Room, completed: readonly Action[]): PoolColumn[] {
+function pools(room: Room, completed: readonly Action[]): Pools {
   const { world, scenario: s } = room;
-  const cell = (locks: Set<string>, used: Set<string>) =>
-    Object.fromEntries(
-      ROLES.map((r) => [r, { us: world.pools[US][r].filter((n) => !locks.has(n) && !used.has(n)), them: world.pools[THEM][r].filter((n) => !locks.has(n) && !used.has(n)) }]),
-    ) as Record<Role, PoolCell>;
-  const columns: PoolColumn[] = [{ game: s.game.number, current: true, conditional: false, cells: cell(room.locks, new Set(s.game.actions.map((a) => a.champion))) }];
-  const locks = new Set(room.locks);
-  for (const a of completed) if (a.kind === "pick") locks.add(a.champion);
-  futureGames(s).forEach((g, i) => {
-    if (i > 0) for (const n of greedyGame(world, locks)) locks.add(n);
-    columns.push({ game: g.number, current: false, conditional: g.conditional, cells: cell(new Set(locks), new Set()) });
+  const column = (game: number, conditional: boolean, gone: Set<string>): PoolColumn => ({
+    game,
+    conditional,
+    cells: Object.fromEntries(ROLES.map((r) => [r, { us: world.pools[US][r].filter((n) => !gone.has(n)), them: world.pools[THEM][r].filter((n) => !gone.has(n)) }])) as Record<Role, PoolCell>,
   });
-  return columns;
+  const next = futureGames(s)[0];
+  return {
+    now: column(s.game.number, false, new Set([...room.locks, ...s.game.actions.map((a) => a.champion)])),
+    next: next ? column(next.number, next.conditional, new Set([...room.locks, ...picksOf(completed).map((a) => a.champion)])) : null,
+  };
 }
 
 export interface BranchEval {
@@ -199,7 +190,7 @@ export interface BranchEval {
   projection: Projection;
   macro: MacroCohort;
   supported: boolean;
-  pools: PoolColumn[];
+  pools: Pools;
   refusals: string[];
 }
 
@@ -238,25 +229,24 @@ export interface LineCost {
 
 export const REPLY_SHOWN = 3;
 
-export const comfortLeft = (column: PoolColumn | undefined, team: "us" | "them") => (column ? [...new Set(ROLES.flatMap((r) => column.cells[r][team]))] : []);
+export const comfortLeft = (column: PoolColumn | null, team: "us" | "them") => (column ? [...new Set(ROLES.flatMap((r) => column.cells[r][team]))] : []);
 
 export function lineCost(room: Room, selected: BranchEval, alternative: BranchEval): LineCost {
   const us = room.scenario.game.us;
-  const nextOf = (e: BranchEval) => e.pools.find((c) => !c.current);
   const side = (e: BranchEval, against: BranchEval): CostSide => {
-    const usLeft = comfortLeft(nextOf(e), "us");
-    const themLeft = comfortLeft(nextOf(e), "them");
+    const usLeft = comfortLeft(e.pools.next, "us");
+    const themLeft = comfortLeft(e.pools.next, "them");
     return {
       eval: e,
       reply: e.projection.response.slice(0, REPLY_SHOWN),
       usLeft,
-      usSpent: comfortLeft(nextOf(against), "us").filter((n) => !usLeft.includes(n)),
+      usSpent: comfortLeft(against.pools.next, "us").filter((n) => !usLeft.includes(n)),
       themLeft,
-      themLost: comfortLeft(nextOf(against), "them").filter((n) => !themLeft.includes(n)),
+      themLost: comfortLeft(against.pools.next, "them").filter((n) => !themLeft.includes(n)),
       dragon: e.supported && e.macro.bands ? e.macro.bands[us] : null,
     };
   };
-  const next = nextOf(selected);
+  const next = selected.pools.next;
   return { game: next?.game ?? null, conditional: next?.conditional ?? false, selected: side(selected, alternative), alternative: side(alternative, selected) };
 }
 
@@ -267,14 +257,6 @@ export function replyBand(c: Candidate): string {
   return `${lo}–${lo + 5}%`;
 }
 
-export const nextGameLabel = (cost: LineCost) => (cost.game === null ? "" : cost.conditional ? `Game ${cost.game}, if it happens` : `Game ${cost.game}`);
+export const gameLabel = (game: number, conditional: boolean) => (conditional ? `Game ${game}, if it happens` : `Game ${game}`);
 
-export function costSentences(cost: LineCost, us: string, them: string): string[] {
-  const { selected: s, alternative: a } = cost;
-  const other = a.eval.branch.letter;
-  const today = s.dragon
-    ? `Today · ${us} first dragon ${bandOf(s.dragon)} in similar simulated drafts${a.dragon ? `, against ${bandOf(a.dragon)} on ${other}` : ` · ${other} is not scored`}`
-    : `Today · no first-dragon estimate · ${s.eval.refusals[0] ?? "off support"}`;
-  if (cost.game === null) return [today];
-  return [today, `${nextGameLabel(cost)} · ${us} keeps ${s.usLeft.length} comfort picks (${other}: ${a.usLeft.length}) · ${them} keeps ${s.themLeft.length} (${other}: ${a.themLeft.length})`];
-}
+export const lineText = (line: readonly [string, Role][]) => line.map(([n]) => n).join(" · ");

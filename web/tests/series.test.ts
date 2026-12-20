@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDossier } from "../src/dossier.ts";
+import { CHAMPIONS, ROLES, ROLE_LABEL } from "../src/champions.ts";
+import { buildDossier, laterGameNote } from "../src/dossier.ts";
 import { checkSeries, locksBefore, picksOf } from "../src/fearless.ts";
 import { THEM, US } from "../src/history.ts";
-import { compete } from "../src/planners.ts";
 import { SCENARIOS } from "../src/scenario.ts";
 import { carryBanner, continueSeries, lockableIn, resolveScenario } from "../src/series.ts";
 import { lockCurrent, openSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario, type Session, type SessionStore } from "../src/session.ts";
-import { alternativeTo, buildWorld, costSentences, evaluateBranch, lineCost, openRoom } from "../src/warroom.ts";
+import { alternativeTo, buildWorld, evaluateBranch, lineCost, lineText, openRoom } from "../src/warroom.ts";
 
 const world = buildWorld();
 const [S3, S4] = SCENARIOS;
@@ -77,15 +77,13 @@ test("re-locking Game 3 on another line drops the Game 4 lock built on the old l
   assert.equal(s.locked.has("g4"), false);
 });
 
-test("the dossier labels the locked line, the previewed line and the referee alternative separately", () => {
+test("the dossier labels the locked line and the previewed line separately", () => {
   const room = openRoom(world, S3);
   const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
-  const judged = compete(room, b.projection.line);
-  const doc = buildDossier(room, b, [a, c], judged, a).body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const doc = buildDossier(room, b, [a, c], a).body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.match(doc, /Your selected line · preview, not locked Branch B · Scaling front line/);
   assert.match(doc, /Locked Game 3 line Branch A · Early tempo jungle/);
-  assert.match(doc, /Referee alternative: /);
-  const same = buildDossier(room, a, [b, c], compete(room, a.projection.line), a).body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const same = buildDossier(room, a, [b, c], a).body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.match(same, /Your selected line · locked Branch A/);
   assert.ok(!/Locked Game 3 line/.test(same));
   assert.ok(!/historical/i.test(doc) && /simulated cohort/i.test(same));
@@ -109,7 +107,7 @@ function dossierOf(s: Session): string {
   const evals = scenario.branches.map((b) => evaluateBranch(room, b));
   const chosen = evals.find((e) => e.branch.id === selectedBranch(s))!;
   const locked = evals.find((e) => e.branch.id === s.locked.get(s.scenario)) ?? null;
-  return buildDossier(room, chosen, evals.filter((e) => e !== chosen), compete(room, chosen.projection.line), locked).document;
+  return buildDossier(room, chosen, evals.filter((e) => e !== chosen), locked).document;
 }
 
 const plain = (html: string) => html.replace(/<style>[^]*?<\/style>/, " ").replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, " ");
@@ -171,7 +169,7 @@ test("Branch B's cost against Branch A is the engine's own next-game pool and op
   assert.equal(alternativeTo([a, b, c], c, "b"), b);
   assert.equal(alternativeTo([a, b, c], c, null), a);
   const cost = lineCost(room, b, a);
-  const next = (e: typeof a, team: "us" | "them") => [...new Set(Object.values(e.pools.find((p) => !p.current)!.cells).flatMap((cell) => cell[team]))];
+  const next = (e: typeof a, team: "us" | "them") => [...new Set(Object.values(e.pools.next!.cells).flatMap((cell) => cell[team]))];
   assert.equal(cost.game, 4);
   assert.equal(cost.conditional, false);
   assert.deepEqual(cost.selected.usLeft, next(b, "us"));
@@ -189,23 +187,17 @@ test("Branch B's cost against Branch A is the engine's own next-game pool and op
   assert.deepEqual(cost.alternative.reply, a.projection.response.slice(0, 3));
   assert.deepEqual(cost.selected.dragon, b.macro.bands![S3.game.us]);
   assert.deepEqual(cost.alternative.dragon, a.macro.bands![S3.game.us]);
-  assert.deepEqual(costSentences(cost, "CV", "HF"), [
-    "Today · CV first dragon 20–25% in similar simulated drafts, against 55–60% on A",
-    "Game 4 · CV keeps 16 comfort picks (A: 16) · HF keeps 13 (A: 16)",
-  ]);
-  const refused = lineCost(room, c, a);
-  assert.equal(refused.selected.dragon, null);
-  assert.equal(costSentences(refused, "CV", "HF")[0], `Today · no first-dragon estimate · ${c.refusals[0]}`);
+  assert.deepEqual([cost.selected.dragon, cost.alternative.dragon], [[20, 25], [55, 60]]);
+  assert.equal(lineCost(room, c, a).selected.dragon, null);
 });
 
 test("the dossier carries the B-against-A cost and Branch C's refusal reasons word for word", () => {
   const room = openRoom(world, S3);
   const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
   assert.deepEqual(c.refusals, ["Support champion played in jungle: 0–24 games, below the 50-game floor", `${US} has fewer than 10 games of Lantern in jungle`]);
-  const built = buildDossier(room, b, [a, c], compete(room, b.projection.line), b);
+  const built = buildDossier(room, b, [a, c], b);
   const doc = plain(built.document);
   assert.match(doc, /What Branch B costs · against Branch A /);
-  assert.ok(doc.includes(`Today · ${US} first dragon 20–25% in similar simulated drafts, against 55–60% on A. Game 4 · ${US} keeps 16 comfort picks (A: 16) · ${THEM} keeps 13 (A: 16).`));
   assert.ok(doc.includes(`Game 4 · ${US} comfort picks 16 left · spends Ironvale, Fenwick, Kite, Halo 16 left · spends Cairn, Harrow, Strafe, Tidebell`));
   assert.ok(doc.includes(`Game 4 · ${THEM} comfort picks 13 left · loses Sigil, Kite, Halo 16 left`));
   assert.ok(doc.includes(`${US} first dragon by 14:00 20–25% 55–60%`));
@@ -213,12 +205,97 @@ test("the dossier carries the B-against-A cost and Branch C's refusal reasons wo
     assert.ok(doc.includes(`Branch C · Off-meta flex: ${reason}`), reason);
     assert.ok(built.refusals.includes(`Branch C · Off-meta flex: ${reason}`), reason);
   }
-  const lockedA = plain(buildDossier(room, b, [a, c], compete(room, b.projection.line), a).document);
-  assert.match(lockedA, /What Branch B costs · against Branch A, your locked line/);
-  const onC = plain(buildDossier(room, c, [a, b], compete(room, c.projection.line), b).document);
-  assert.match(onC, /What Branch C costs · against Branch B, your locked line/);
-  assert.ok(onC.includes(`Today · no first-dragon estimate · ${c.refusals[0]}.`));
+  const lockedA = plain(buildDossier(room, b, [a, c], a).document);
+  assert.match(lockedA, /What Branch B costs · against Branch A, the locked line/);
+  const onC = plain(buildDossier(room, c, [a, b], b).document);
+  assert.match(onC, /What Branch C costs · against Branch B, the locked line/);
   assert.ok(onC.includes(`Withheld · needs a scrim: ${c.refusals.join("; ")}`));
   for (const reason of c.refusals) assert.ok(onC.includes(`Your line (C · Off-meta flex): ${reason}`), reason);
   assert.match(onC, /Status: Needs a scrim · off support/);
+});
+
+const rooms = () =>
+  ([["g3", S3], ["g4 default", S4], ["g4 after a", continueSeries(world, S3, branch("a"), S4)], ["g4 after b", continueSeries(world, S3, branch("b"), S4)]] as const).map(([id, scenario]) => {
+    const room = openRoom(world, scenario);
+    return { id, room, evals: scenario.branches.map((b) => evaluateBranch(room, b)) };
+  });
+
+test("every line the dossier prints is a line the coach can select in the room", () => {
+  const name = `(?:${CHAMPIONS.map((c) => c.name).join("|")})`;
+  const printedLine = new RegExp(`${name}(?: · ${name}){3}`, "g");
+  for (const { id, room, evals } of rooms()) {
+    const offered = new Set(evals.map((e) => lineText(e.projection.line)));
+    for (const chosen of evals) {
+      const printed = plain(buildDossier(room, chosen, evals.filter((e) => e !== chosen), null).document).match(printedLine) ?? [];
+      assert.ok(printed.length >= evals.length, `${id}/${chosen.branch.id}`);
+      assert.deepEqual(printed.filter((line) => !offered.has(line)), [], `${id}/${chosen.branch.id}`);
+    }
+  }
+});
+
+test("Game 3 states no Game 5 pool, and every pool stated is the pool that path's picks leave", () => {
+  const comfort = (team: string, gone: Set<string>) => [...new Set(ROLES.flatMap((r) => world.pools[team][r].filter((n) => !gone.has(n))))].sort();
+  const poolSection = (doc: string) => doc.slice(doc.indexOf("Comfort picks left by role"), doc.indexOf("Macro consequence"));
+  const room3 = openRoom(world, S3);
+  const evals3 = S3.branches.map((b) => evaluateBranch(room3, b));
+  for (const l of evals3) {
+    const section3 = poolSection(plain(buildDossier(room3, l, evals3.filter((e) => e !== l), null).document));
+    assert.deepEqual([l.pools.now.game, l.pools.next?.game, l.pools.next?.conditional], [3, 4, false], l.branch.id);
+    assert.ok(section3.includes(laterGameNote(3)), l.branch.id);
+    assert.ok(!/Game 5[^.:]*? · (?:Cirrus Vanguard|Halcyon Forge)/.test(section3), `Game 3 ${l.branch.id} lists a Game 5 pool it cannot know`);
+  }
+  for (const l of evals3.filter((e) => e.supported)) {
+    const s4 = continueSeries(world, S3, l.branch, S4);
+    const room4 = openRoom(world, s4);
+    const cost3 = lineCost(room3, l, alternativeTo(evals3, l, l.branch.id));
+    assert.deepEqual([...cost3.selected.usLeft].sort(), comfort(US, room4.locks), `Game 3 ${l.branch.id}: its Game 4 pool is the pool Game 4 opens with`);
+    assert.deepEqual([...cost3.selected.themLeft].sort(), comfort(THEM, room4.locks), l.branch.id);
+    const evals4 = s4.branches.map((b) => evaluateBranch(room4, b));
+    for (const m of evals4) {
+      const id = `Game 4 ${m.branch.id} after Game 3 ${l.branch.id}`;
+      const spent = new Set([...room4.locks, ...picksOf(m.projection.actions).map((a) => a.champion)]);
+      const cost4 = lineCost(room4, m, alternativeTo(evals4, m, null));
+      assert.deepEqual([cost4.game, cost4.conditional], [5, true], id);
+      assert.deepEqual([...cost4.selected.usLeft].sort(), comfort(US, spent), id);
+      assert.deepEqual([...cost4.selected.themLeft].sort(), comfort(THEM, spent), id);
+      const section4 = poolSection(plain(buildDossier(room4, m, evals4.filter((e) => e !== m), null).document));
+      assert.match(section4, /Game 5 happens only if the series is 2–2 after Game 4/, id);
+      for (const n of [...comfort(US, spent), ...comfort(THEM, spent)]) assert.ok(section4.includes(n), `${id}: ${n} is left but not listed`);
+      assert.ok(section4.includes("Role Game 5, if it happens · "), id);
+      const names = section4.slice(section4.indexOf("Role Game 5"));
+      for (const n of spent) assert.ok(!new RegExp(`\\b${n}\\b`).test(names), `${id}: ${n} is spent but listed for Game 5`);
+    }
+  }
+});
+
+function poolColumns(html: string): Record<string, Record<string, string>> {
+  const table = html.match(/<table class="pools-t">(.*?)<\/table>/s)![1];
+  const [head, ...rows] = [...table.matchAll(/<tr>(.*?)<\/tr>/gs)].map((tr) => [...tr[1].matchAll(/<t[hd]>(.*?)<\/t[hd]>/gs)].map((cell) => plain(cell[1]).trim()));
+  return Object.fromEntries([US, THEM].map((team) => {
+    const columns = head.flatMap((title, i) => (title.endsWith(` · ${team}`) ? [i] : []));
+    assert.equal(columns.length, 1, `one pool column is headed ${team}`);
+    return [team, Object.fromEntries(rows.map((row) => [row[0], row[columns[0]]]))];
+  }));
+}
+
+test("each team's dossier pool column lists that team's own comfort picks, role by role", () => {
+  for (const { id, room, evals } of rooms()) {
+    for (const chosen of evals) {
+      const gone = new Set([...room.locks, ...picksOf(chosen.projection.actions).map((a) => a.champion)]);
+      const printed = poolColumns(buildDossier(room, chosen, evals.filter((e) => e !== chosen), null).document);
+      for (const team of [US, THEM]) {
+        const left = Object.fromEntries(ROLES.map((r) => [ROLE_LABEL[r], world.pools[team][r].filter((n) => !gone.has(n)).join(", ") || "none left"]));
+        assert.deepEqual(printed[team], left, `${id}/${chosen.branch.id}: the column headed ${team}`);
+      }
+      assert.notDeepEqual(printed[US], printed[THEM], `${id}/${chosen.branch.id}`);
+    }
+  }
+});
+
+test("the downloaded dossier declares the device viewport its phone rules depend on", () => {
+  const room = openRoom(world, S3);
+  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
+  const head = buildDossier(room, a, [b, c], null).document.match(/<head>(.*?)<\/head>/s)![1];
+  assert.ok(head.includes('<meta name="viewport" content="width=device-width, initial-scale=1">'));
+  assert.match(head, /@media \(max-width:600px\)/);
 });

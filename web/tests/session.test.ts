@@ -143,7 +143,8 @@ test("a first Game 3 lock also clears a Game 4 line that was only picked on the 
 });
 
 test("Reset returns the series to its opening state and forgets the saved copy", () => {
-  const { store, raw } = tab();
+  const { store: backing, raw } = tab();
+  const store = guardStore(() => backing);
   const s = restoreSession(SCENARIOS, store, anyLine);
   selectBranch(s, "b");
   lockCurrent(s);
@@ -152,7 +153,7 @@ test("Reset returns the series to its opening state and forgets the saved copy",
   lockCurrent(s);
   saveSession(s, store);
   assert.notEqual(raw(), null);
-  resetSession(s, store);
+  assert.equal(resetSession(s, store), null);
   assert.ok(isPristine(s));
   assert.equal(raw(), null);
   assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
@@ -166,13 +167,13 @@ test("a tab whose storage is blocked still holds the draft in memory and says it
   const store = guardStore(refuses("SecurityError"));
   const s = restoreSession(SCENARIOS, store, anyLine);
   assert.ok(isPristine(s));
-  assert.equal(store.failure, "blocked");
+  assert.equal(store.failure, null, "nothing was written yet, so nothing is unsaved");
   selectBranch(s, "b");
   lockCurrent(s);
   saveSession(s, store);
   assert.equal(view(s), "g3bL");
   assert.equal(store.failure, "blocked");
-  resetSession(s, store);
+  assert.equal(resetSession(s, store), "blocked");
   assert.ok(isPristine(s));
   assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
 });
@@ -198,18 +199,62 @@ test("a write that fails after a good read keeps the lock on screen and reports 
   assert.equal(view(restoreSession(SCENARIOS, store, anyLine)), "g3bL");
 });
 
-test("a reset that cannot reach storage still clears the draft and stays honest about it", () => {
-  const { store: backing } = tab();
+test("a Reset that storage refuses reports it, because a reload brings the old lock back", () => {
+  const { store: backing, raw } = tab();
   let blocked = false;
   const store = guardStore(() => (blocked ? refuses("SecurityError")() : backing));
   const s = restoreSession(SCENARIOS, store, anyLine);
   selectBranch(s, "b");
   lockCurrent(s);
   saveSession(s, store);
+  const saved = raw();
   blocked = true;
-  resetSession(s, store);
+  assert.equal(resetSession(s, store), "blocked", "Reset must say the saved copy was not cleared");
   assert.ok(isPristine(s));
   assert.equal(store.failure, "blocked");
+  assert.equal(raw(), saved);
+  blocked = false;
+  const reloaded = restoreSession(SCENARIOS, guardStore(() => backing), anyLine);
+  assert.equal(view(reloaded), "g3bL", "the reload brings back the lock Reset could not clear");
+  assert.equal(resetSession(reloaded, store), null);
+  assert.equal(store.failure, null);
+  assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
+});
+
+test("reading a blocked or empty tab writes nothing, so a fresh draft carries no warning", () => {
+  const blocked = guardStore(refuses("SecurityError"));
+  assert.ok(isPristine(restoreSession(SCENARIOS, blocked, anyLine)));
+  assert.equal(blocked.failure, null);
+  let writes = 0;
+  const { store: backing } = tab();
+  const counting = guardStore(() => ({ ...backing, setItem: (k, v) => void (writes++, backing.setItem(k, v)), removeItem: (k) => void (writes++, backing.removeItem(k)) }));
+  assert.ok(isPristine(restoreSession(SCENARIOS, counting, anyLine)));
+  assert.equal(writes, 0);
+});
+
+test("reloading a valid saved draft writes nothing, so a tab that refuses writes still shows it as saved", () => {
+  const { store: backing, raw } = tab();
+  const s = openSession(SCENARIOS);
+  selectBranch(s, "b");
+  lockCurrent(s);
+  switchScenario(s, "g4");
+  selectBranch(s, "b");
+  lockCurrent(s);
+  saveSession(s, backing);
+  const saved = raw();
+  let writes = 0;
+  const counting = guardStore(() => ({ ...backing, setItem: (k, v) => void (writes++, backing.setItem(k, v)), removeItem: (k) => void (writes++, backing.removeItem(k)) }));
+  assert.deepEqual(snapshot(restoreSession(SCENARIOS, counting, anyLine)), snapshot(s));
+  assert.equal(writes, 0);
+  assert.equal(raw(), saved);
+  const readOnly = guardStore(() => ({ ...backing, setItem: refuses("SecurityError") }));
+  assert.equal(view(restoreSession(SCENARIOS, readOnly, anyLine)), "g4bL");
+  assert.equal(readOnly.failure, null, "nothing needed saving, so nothing is unsaved");
+  const repaired = tab(payload({ selected: { g3: "z", g4: "b" } }));
+  const repairing = guardStore(() => ({ ...repaired.store, setItem: (k, v) => void (writes++, repaired.store.setItem(k, v)) }));
+  restoreSession(SCENARIOS, repairing, anyLine);
+  assert.equal(writes, 1, "a record that had to be repaired is still saved back");
+  assert.deepEqual(JSON.parse(repaired.raw()!).selected, { g3: "a", g4: "b" });
 });
 
 test("only storage refusals are absorbed; a programming error still surfaces", () => {

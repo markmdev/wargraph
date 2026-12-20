@@ -39,7 +39,7 @@ export function guardStore(open: () => SessionStore): GuardedStore {
       try {
         return open().getItem(key);
       } catch (error) {
-        refused(error);
+        if (!(error instanceof DOMException)) throw error;
         return null;
       }
     },
@@ -107,21 +107,23 @@ export function lockCurrent(s: Session): string[] {
   return clearAfter(s, s.scenario);
 }
 
-export function resetSession(s: Session, store: SessionStore) {
+export function resetSession(s: Session, store: GuardedStore): StorageFailure | null {
   s.scenario = s.order[0];
   s.locked.clear();
   for (const id of s.order) s.selected.set(id, firstBranch(s, id));
   store.removeItem(SESSION_KEY);
+  return store.failure;
 }
 
+const serialize = (s: Session) => JSON.stringify({ v: VERSION, scenario: s.scenario, selected: Object.fromEntries(s.selected), locked: Object.fromEntries(s.locked) });
+
 export function saveSession(s: Session, store: SessionStore) {
-  store.setItem(SESSION_KEY, JSON.stringify({ v: VERSION, scenario: s.scenario, selected: Object.fromEntries(s.selected), locked: Object.fromEntries(s.locked) }));
+  store.setItem(SESSION_KEY, serialize(s));
 }
 
 const record = (x: unknown): Record<string, unknown> | null => (typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : null);
 
-function parse(raw: string | null): Record<string, unknown> | null {
-  if (raw === null) return null;
+function parse(raw: string): Record<string, unknown> | null {
   try {
     const data = record(JSON.parse(raw));
     return data?.v === VERSION ? data : null;
@@ -133,7 +135,9 @@ function parse(raw: string | null): Record<string, unknown> | null {
 
 export function restoreSession(scenarios: readonly Scenario[], store: SessionStore, lockable: Lockable): Session {
   const s = openSession(scenarios);
-  const data = parse(store.getItem(SESSION_KEY));
+  const raw = store.getItem(SESSION_KEY);
+  if (raw === null) return s;
+  const data = parse(raw);
   const selected = record(data?.selected);
   const locked = record(data?.locked);
   if (!data || !selected || !locked) {
@@ -153,6 +157,6 @@ export function restoreSession(scenarios: readonly Scenario[], store: SessionSto
     break;
   }
   if (typeof data.scenario === "string" && s.order.includes(data.scenario)) s.scenario = data.scenario;
-  saveSession(s, store);
+  if (serialize(s) !== raw) saveSession(s, store);
   return s;
 }

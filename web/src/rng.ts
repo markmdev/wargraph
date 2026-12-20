@@ -10,17 +10,3 @@ export function seeded(seed: number): Rng {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-export function pick<T>(rng: Rng, items: readonly T[]): T {
-  return items[Math.floor(rng() * items.length)];
-}
-
-export function weighted<T>(rng: Rng, entries: readonly (readonly [T, number])[]): T {
-  const total = entries.reduce((sum, [, w]) => sum + w, 0);
-  let roll = rng() * total;
-  for (const [value, w] of entries) {
-    roll -= w;
-    if (roll <= 0) return value;
-  }
-  return entries[entries.length - 1][0];
-}

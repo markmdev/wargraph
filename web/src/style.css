@@ -290,32 +290,6 @@ h2 {
   color: var(--text);
 }
 
-.chip {
-  display: inline-block;
-  padding: 3px 6px;
-  border-radius: 3px;
-  border: 1px solid var(--line-3);
-  font: 700 11px/1 var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-2);
-}
-
-.chip.chip-call {
-  background: var(--call);
-  border-color: var(--call);
-  color: #0b0f05;
-}
-
-.chip.tie {
-  color: var(--text);
-}
-
-.chip.warn {
-  color: var(--thin);
-  border-color: var(--thin);
-}
-
 .stamp {
   justify-self: start;
   display: inline-block;

@@ -4,7 +4,6 @@ import { CHAMPIONS, champ } from "../src/champions.ts";
 import { bucketCount, floorCheck, type Unit } from "../src/cohort.ts";
 import { checkDraft, checkSeries, DRAFT_ORDER, locksBefore, resolveFirstSelection, selectionHolder, stepSide, type Action, type GameRecord, type Side } from "../src/fearless.ts";
 import { THEM, US } from "../src/history.ts";
-import { changesFrom, compete, lineText, MAX_CHANGES, PLANNERS } from "../src/planners.ts";
 import { predictPick } from "../src/policy.ts";
 import { futureGames, SCENARIOS } from "../src/scenario.ts";
 import { buildWorld, evaluateBranch, openRoom } from "../src/warroom.ts";
@@ -58,8 +57,8 @@ test("the hero ban returns as legal in the next game, in both scenarios", () => 
     const ban = room.scenario.ban;
     const role = champ(ban).role;
     assert.ok(e.projection.actions.some((a) => a.kind === "ban" && a.champion === ban), room.scenario.id);
-    assert.ok(e.pools[1].cells[role].us.includes(ban), room.scenario.id);
-    assert.ok(!e.pools[0].cells[role].us.includes(ban), room.scenario.id);
+    assert.ok(e.pools.next!.cells[role].us.includes(ban), room.scenario.id);
+    assert.ok(!e.pools.now.cells[role].us.includes(ban), room.scenario.id);
   }
 });
 
@@ -173,42 +172,11 @@ test("off-support branch has no macro number or gold curve and carries refusal r
     assert.notDeepEqual(a.macro.bands, b.macro.bands, id);
     assert.notDeepEqual(a.macro.gold, b.macro.gold, id);
     assert.notDeepEqual(a.projection.response.map((x) => x.champion), b.projection.response.map((x) => x.champion), id);
-    assert.notDeepEqual(a.pools[1], b.pools[1], id);
+    assert.notDeepEqual(a.pools.next, b.pools.next, id);
   }
   const offMacro = evaluateBranch(room3, BRANCHES.find((b) => b.id === "c")!).macro;
   assert.equal(offMacro.bands, null);
   assert.equal(offMacro.gold, null);
-});
-
-test("strategists are deterministic, distinct, capped at two changes, and the referee scores and refuses", () => {
-  for (const room of [room3, room4]) {
-    for (const branch of room.scenario.branches) {
-      const id = `${room.scenario.id}/${branch.id}`;
-      const coach = evaluateBranch(room, branch).projection.line;
-      const first = compete(room, coach);
-      const again = compete(room, coach);
-      assert.deepEqual(first.map((j) => lineText(j.line)), again.map((j) => lineText(j.line)), id);
-      assert.equal(new Set(first.map((j) => lineText(j.line))).size, PLANNERS.length, id);
-      assert.ok(first.some((j) => j.status === "scored"), id);
-      assert.ok(first.some((j) => j.status === "refused"), id);
-      const prep = first.find((j) => j.call === "prep")!;
-      assert.notEqual(lineText(prep.line), lineText(coach), id);
-      for (const j of first) {
-        assert.equal(j.projection.verdict.legal, true, id);
-        assert.ok(changesFrom(j.line, coach) <= MAX_CHANGES, id);
-      }
-    }
-  }
-});
-
-test("Scaling Teamfight adapts its proposal to every branch instead of repeating one static line", () => {
-  for (const room of [room3, room4]) {
-    const lines = room.scenario.branches.map((b) => {
-      const coach = evaluateBranch(room, b).projection.line;
-      return lineText(compete(room, coach).find((j) => j.spec.id === "scaling")!.line);
-    });
-    assert.equal(new Set(lines).size, room.scenario.branches.length, `${room.scenario.id}: ${lines.join(" / ")}`);
-  }
 });
 
 test("opponent policy only proposes legal champions in open roles", () => {

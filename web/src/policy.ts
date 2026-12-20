@@ -117,13 +117,3 @@ export function predictPick(pol: Policy, ctx: PickContext): Candidate[] {
   }
   return normalise(byChampion(scored));
 }
-
-export function frequencyBaseline(pol: Policy, ctx: PickContext): Candidate[] {
-  const roles = openRoles(ctx);
-  const scored: Candidate[] = [];
-  for (const c of CHAMPIONS) {
-    if (!ctx.legal(c.name)) continue;
-    for (const role of roles) scored.push({ champion: c.name, role, p: patchRate(pol, ctx.patch, c.name) * ROLE_FIT[playsRole(c.name, role)] });
-  }
-  return normalise(byChampion(scored));
-}
