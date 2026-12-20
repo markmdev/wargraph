@@ -13,7 +13,7 @@ const proof = path.join(web, "proof");
 const reportDir = process.env.WARGRAPH_REPORT_DIR ? path.resolve(process.env.WARGRAPH_REPORT_DIR) : proof;
 const TRIALS = Number(process.env.WARGRAPH_TRIALS ?? 5);
 const TAKE_MS = 10_000;
-const BARS = { ttv: 1000, p95Frame: 20, feedback: 100, settle: 500, preview: 500, export: 500, target: 44, phoneFont: 11 };
+const BARS = { ttv: 1000, p95Frame: 20, feedback: 100, preview: 500, export: 500, target: 44, phoneFont: 11 };
 const SIZES = [
   { name: "desktop", width: 1440, height: 900, mobile: false },
   { name: "phone", width: 390, height: 844, mobile: true },
@@ -41,13 +41,13 @@ const INIT = () => {
       q(".rail .stop-refusal").length === 1 &&
       q(".rail .stop-refusal").every(inView) &&
       one("[data-testid=cost]") &&
-      q(".cost tbody tr").length === 4 &&
+      q(".cost tbody tr").length === 3 &&
       q(".cost tbody td").every(inView) &&
       ready("[data-testid=lock-line]") &&
       ready("[data-testid=prep-line]") &&
       ready("[data-testid=why-open]") &&
       q("dialog[open]").length === 0 &&
-      q(".vault .lock, .draft .pick, .agent-list .agent, .pools td, .macro .schem").every((el) => !el.checkVisibility()) &&
+      q(".vault .lock, .draft .pick, .pools td, .macro .schem").every((el) => !el.checkVisibility()) &&
       stage.scrollHeight <= stage.clientHeight + 1 &&
       document.scrollingElement.scrollHeight <= innerHeight + 1 &&
       document.scrollingElement.scrollWidth <= innerWidth + 1
@@ -80,17 +80,17 @@ const unlessTimeout = (error) => {
   if (error.name !== "TimeoutError") throw error;
 };
 
-async function waitSettles(page, n, timeout = 5000) {
-  await page.waitForFunction((n) => window.__wargraph.settle.length >= n && document.querySelector(".agent-list").dataset.settled === "true", n, { timeout });
+async function waitPaints(page, n, timeout = 5000) {
+  await page.waitForFunction((n) => window.__wargraph.feedback.length >= n, n, { timeout });
 }
 
 function driver(page, mobile) {
   const act = (sel) => (mobile ? page.tap(sel) : page.click(sel));
-  const settled = () => page.evaluate(() => window.__wargraph.settle.length);
+  const painted = () => page.evaluate(() => window.__wargraph.feedback.length);
   const step = async (sel) => {
-    const n = await settled();
+    const n = await painted();
     await act(sel);
-    await waitSettles(page, n + 1, 1500).catch(unlessTimeout);
+    await waitPaints(page, n + 1, 1500).catch(unlessTimeout);
     return snapshot(page);
   };
   const lock = async () => {
@@ -135,7 +135,7 @@ async function relock(page, d) {
   const fromA = await snapshot(page);
   const pass =
     fromB.scenario === "g4" && fromB.locked && fromB.carry === "Continuing from locked Game 3 · Scaling front line" && ["Ironvale", "Kite"].every((n) => fromB.vaultG3.includes(n)) &&
-    lockedA.locked && lockedA.lockedBranch === "a" && lockedA.notice === "Locked A. Game 4 choices cleared · they were built on Scaling front line." &&
+    lockedA.locked && lockedA.lockedBranch === "a" && lockedA.notice === "Game 4 choices cleared · they were built on Scaling front line." &&
     JSON.stringify(kept?.locked) === JSON.stringify({ g3: "a" }) && kept?.selected.g4 === "a" &&
     viaNotice.scenario === "g4" && fromA.branch === "a" && !fromA.locked && fromA.lockedBranch === null &&
     fromA.carry === "Continuing from locked Game 3 · Early tempo jungle" && ["Harrow", "Strafe"].every((n) => fromA.vaultG3.includes(n)) && !fromA.vaultG3.includes("Ironvale") &&
@@ -168,7 +168,7 @@ async function persistence(page, d, shot) {
   const againDoc = await d.dossier();
   await againDoc.close();
   const relockPass =
-    relocked.notice === "Locked B. Game 4 choices cleared · they were built on Early tempo jungle." &&
+    relocked.notice === "Game 4 choices cleared · they were built on Early tempo jungle." &&
     g4.branch === "a" && !g4.locked && g4.lockedBranch === null && g4.carry === "Continuing from locked Game 3 · Scaling front line" && same(g4, again) &&
     againDoc.text === relockDoc.text && relockDoc.text !== liveDoc.text && /Continuing from locked Game 3 · Scaling front line/.test(relockDoc.text) && /YOUR SELECTED LINE · PREVIEW, NOT LOCKED/i.test(relockDoc.text);
 
@@ -197,9 +197,9 @@ async function whySheet(page, d, mobile, shot) {
   const macro = await snapshot(page);
   const macroLay = await sheetLayout(page);
   const onB = await d.step(".why-switch [data-branch=b]");
-  await d.act(".why-nav a[data-section=strategists]");
-  const strategists = await snapshot(page);
-  const agentsLay = await sheetLayout(page);
+  await d.act(".why-nav a[data-section=pools]");
+  const pools = await snapshot(page);
+  const poolsLay = await sheetLayout(page);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector("dialog.why").open && window.location.hash === "", null, { timeout: 2000 }).catch(unlessTimeout);
   const closed = await snapshot(page);
@@ -208,9 +208,9 @@ async function whySheet(page, d, mobile, shot) {
     opened.whyOpen && opened.whySection === "draft" && opened.hash === "#why=draft&game=g3&line=a" && lay.contents && lay.fits && lay.sectionInView &&
     macro.whySection === "macro" && macro.hash === "#why=macro&game=g3&line=a" && macroLay.sectionInView && macroLay.macroHeader && macroLay.labels.count >= 7 && macroLay.labels.lanes && !macroLay.labels.overlap && macroLay.labels.minPx >= BARS.phoneFont &&
     onB.branch === "b" && onB.whyOpen && onB.hash === "#why=macro&game=g3&line=b" &&
-    strategists.whySection === "strategists" && agentsLay.sectionInView && agentsLay.fits &&
+    pools.whySection === "pools" && pools.hash === "#why=pools&game=g3&line=b" && poolsLay.sectionInView && poolsLay.fits &&
     !closed.whyOpen && closed.hash === "" && closed.branch === "b" && back.branch === "a";
-  return { pass, lay, macroLay, agentsLay };
+  return { pass, lay, macroLay, poolsLay };
 }
 
 async function deepLink(context, base) {
@@ -226,7 +226,12 @@ async function deepLink(context, base) {
   await page.waitForFunction(() => !document.querySelector("dialog.why").open && window.location.hash === "", null, { timeout: 2000 }).catch(unlessTimeout);
   const closed = await snapshot(page);
   await page.close();
-  return st.whyOpen && st.whySection === "pools" && st.scenario === "g4" && st.branch === "b" && st.locks === 30 && lay.sectionInView && moved.whyOpen && moved.scenario === "g4" && closed.hash === "" && !closed.whyOpen && closed.scenario === "g4" && closed.branch === "b";
+  const retired = await openTab(context, `${base}#why=strategists&game=g3&line=b`);
+  await settledSheet(retired);
+  const old = await snapshot(retired);
+  await retired.close();
+  const retiredSection = old.whyOpen && old.whySection === "draft" && old.scenario === "g3" && old.branch === "b" && !old.shared && old.notice === null && old.hash === "#why=draft&game=g3&line=b";
+  return retiredSection && st.whyOpen && st.whySection === "pools" && st.scenario === "g4" && st.branch === "b" && st.locks === 30 && lay.sectionInView && moved.whyOpen && moved.scenario === "g4" && closed.hash === "" && !closed.whyOpen && closed.scenario === "g4" && closed.branch === "b";
 }
 
 async function reachByTab(page, selectors) {
@@ -325,7 +330,29 @@ async function evidenceLinks(context, base, mobile) {
   const keepsLocks =
     evidence(preview) === evidence(sent) && JSON.stringify(ownerStored?.locked) === JSON.stringify({ g3: "a" }) && inPreview.shared === true && inPreview.lockDisabled && /shared link/i.test(inPreview.carry ?? "") &&
     home.shared === false && home.scenario === "g3" && home.lockedBranch === "a" && homeG4.carry === "Continuing from locked Game 3 · Early tempo jungle" && !homeG4.lockDisabled;
-  return { sameTab, shared, keepsLocks };
+
+  const judge = await openTab(context, base);
+  const j = driver(judge, mobile);
+  await j.step(stop("b"));
+  await j.lock();
+  await j.step(stop("c"));
+  await j.act("[data-testid=why-open]");
+  await settledSheet(judge);
+  await j.act(".why-nav a[data-section=macro]");
+  const sentC = await snapshot(judge);
+  const linkC = await judge.evaluate(() => document.querySelector(".why-nav a[data-section=macro]").href);
+  await judge.close();
+  const reader = await openTab(context, linkC);
+  await settledSheet(reader);
+  const gotC = await snapshot(reader);
+  const readerStored = await reader.evaluate((key) => JSON.parse(window.sessionStorage.getItem(key) ?? "null"), SESSION_KEY);
+  const refusedLink = await goHash(reader, "#why=pools&game=g4&line=z", () => window.__wargraph.state().notice !== null);
+  await reader.close();
+  const sameComparison =
+    /[#&]lock=b(&|$)/.test(linkC) && sentC.branch === "c" && sentC.alternative === "b" && gotC.alternative === "b" && gotC.shared === true && gotC.lockedBranch === "b" &&
+    JSON.stringify(gotC.cost) === JSON.stringify(sentC.cost) && evidence(gotC) === evidence(sentC) && Object.keys(readerStored?.locked ?? {}).length === 0;
+  const refusedLeavesPreview = refusedLink.notice === "That link does not match this series · showing your own draft." && refusedLink.shared === false && refusedLink.lockedBranch === null && refusedLink.scenario === "g3" && refusedLink.carry === null;
+  return { sameTab, shared, keepsLocks, sameComparison, refusedLeavesPreview };
 }
 
 async function printing(context, base, mobile) {
@@ -415,7 +442,36 @@ async function failingStorage(context, base, mobile) {
   const blocked =
     bLocked.locked && bLocked.lockedBranch === "b" && /not saved/i.test(bStatus) && !/draft saved in this tab/i.test(bStatus) && bG4.carry === "Continuing from locked Game 3 · Scaling front line" &&
     !bReset.locked && bReset.lockedBranch === null && bReset.branch === "a" && !bReloaded.locked && bReloaded.lockedBranch === null && blockedErrors.length === 0;
-  return { quota, quotaAtStart, blocked };
+
+  const deniedErrors = [];
+  const denied = await openTab(context, base, {
+    errors: deniedErrors,
+    init: () => {
+      for (const method of ["setItem", "removeItem"]) {
+        const real = Storage.prototype[method];
+        Storage.prototype[method] = function (...args) {
+          if (window.__denyStorage) throw new DOMException("The operation is insecure.", "SecurityError");
+          return real.apply(this, args);
+        };
+      }
+    },
+  });
+  const n = driver(denied, mobile);
+  await n.step(stop("b"));
+  await n.lock();
+  await denied.evaluate(() => {
+    window.__denyStorage = true;
+  });
+  const nReset = await n.step("[data-testid=reset-session]");
+  const nStatus = await visibleStatus(denied);
+  const nLay = await layout(denied);
+  const nReloaded = await n.reload();
+  await denied.close();
+  const resetRefused =
+    nReset.branch === "a" && !nReset.locked && nReset.lockedBranch === null && nReset.saved && nReset.notice === "Saved draft not cleared · a reload brings it back." && !/series reset/i.test(nStatus) &&
+    /not saved · tab storage is blocked/i.test(nStatus) && nLay.clipped.length === 0 && nLay.covered === 0 && nLay.stageScroll <= 1 &&
+    nReloaded.branch === "b" && nReloaded.locked && nReloaded.lockedBranch === "b" && nReloaded.unsaved === null && deniedErrors.length === 0;
+  return { quota, quotaAtStart, blocked, resetRefused };
 }
 
 async function drawerPolish(context, base, mobile) {
@@ -425,9 +481,9 @@ async function drawerPolish(context, base, mobile) {
   await settledSheet(page);
   const focused = () => page.evaluate(() => (document.activeElement?.closest(".why-switch") ? document.activeElement.dataset.branch : document.activeElement?.tagName ?? null));
   const press = async (key) => {
-    const n = await page.evaluate(() => window.__wargraph.settle.length);
+    const n = await page.evaluate(() => window.__wargraph.feedback.length);
     await page.keyboard.press(key);
-    await waitSettles(page, n + 1, 1500).catch(unlessTimeout);
+    await waitPaints(page, n + 1, 1500).catch(unlessTimeout);
     return [(await snapshot(page)).branch, await focused()];
   };
   await page.focus(".why-switch [data-branch=b]");
@@ -452,7 +508,7 @@ async function drawerPolish(context, base, mobile) {
     return [st.whySection, new URLSearchParams(st.hash.slice(1)).get("why"), await page.evaluate(() => document.querySelector(".why-nav a[aria-current]").dataset.section), await tabInView()].join();
   };
   await d.act(".why-nav a[data-section=draft]");
-  const bottom = await scrollTo("end", "strategists");
+  const bottom = await scrollTo("end", "pools");
   const top = await scrollTo(0, "draft");
   await page.close();
   const linked = await openTab(context, `${base}#why=pools&game=g4&line=b`);
@@ -463,7 +519,7 @@ async function drawerPolish(context, base, mobile) {
     return tab.left >= nav.left - 0.5 && tab.right <= nav.right + 0.5;
   }));
   await linked.close();
-  const activeTab = landed && bottom === "strategists,strategists,strategists,true" && top === "draft,draft,draft,true";
+  const activeTab = landed && bottom === "pools,pools,pools,true" && top === "draft,draft,draft,true";
 
   const doc = await openTab(context, base);
   const dd = driver(doc, mobile);
@@ -554,7 +610,7 @@ async function layout(page) {
         });
       })(),
       decision: all(".rail .stop").length === 3 && all(".rail .stop").every(inView) && all(".rail .stop-refusal").every(inView) && all(".cost tbody td").every(inView) && ["lock-line", "prep-line", "why-open"].every((id) => inView(document.querySelector(`[data-testid=${id}]`))),
-      evidenceHidden: all(".vault .lock, .draft .pick, .agent-list .agent, .pools td, .macro .schem").every((el) => !el.checkVisibility()),
+      evidenceHidden: all(".vault .lock, .draft .pick, .pools td, .macro .schem").every((el) => !el.checkVisibility()),
       stageScroll: stage.scrollHeight - stage.clientHeight,
       overflowX: document.scrollingElement.scrollWidth - innerWidth,
       pageScroll: document.scrollingElement.scrollHeight - innerHeight,
@@ -587,14 +643,14 @@ async function sheetLayout(page) {
     const header = document.querySelector(".macro .sub.keep");
     return {
       contents:
-        all(".vault .lock").length === 20 && all(".draft .pick").length === 10 && all(".agent-list .agent").length === 3 &&
+        all(".vault .lock").length === 20 && all(".draft .pick").length === 10 && all(".pools thead th").length === 3 &&
         all(".pools tbody th[scope=row]").map((th) => th.textContent.trim()).join(",") === "Top,Jungle,Mid,Bot,Support" &&
-        all(".why-nav a").map((a) => a.dataset.section).join(",") === "draft,answer,vault,macro,pools,strategists" && all(".why-switch [data-branch]").length === 3,
+        all(".why-nav a").map((a) => a.dataset.section).join(",") === "draft,answer,vault,macro,pools" && all(".why-switch [data-branch]").length === 3,
       fits: frame.left >= 0 && frame.right <= innerWidth + 0.5 && frame.bottom <= innerHeight + 0.5 && body.scrollWidth <= body.clientWidth + 1 && all(".why-body > section").every((el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= frame.right + 0.5) && document.scrollingElement.scrollWidth <= innerWidth + 1,
       sectionInView: top < view.bottom && (atEnd || Math.abs(top - view.top - parseFloat(getComputedStyle(body).paddingTop)) <= 2),
       labels,
       macroHeader: Boolean(header) && header.textContent === "First Dragon & 14m Gold" && header.scrollWidth <= header.clientWidth + 1 && header.getBoundingClientRect().right <= document.querySelector(".macro").getBoundingClientRect().right,
-      targets: { nav: least(".why-nav a"), close: least(".why-close"), lines: least(".why-switch [data-branch]"), agents: least(".agent-list .agent") },
+      targets: { nav: least(".why-nav a"), close: least(".why-close"), lines: least(".why-switch [data-branch]") },
       minFont: smallest,
     };
   }, { smallest });
@@ -656,13 +712,13 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     await page.focus(stop("b"));
     await page.keyboard.press("ArrowLeft");
   }
-  await waitSettles(page, 2);
+  await waitPaints(page, 2);
   const snapA = await snapshot(page);
 
   await at(4800);
   if (size.mobile) await page.tap(stop("c"));
   else await page.keyboard.press("ArrowLeft");
-  await waitSettles(page, 3);
+  await waitPaints(page, 3);
   const snapC = await snapshot(page);
   const layC = await layout(page);
 
@@ -684,7 +740,7 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     window.__sampling = false;
     return window.__frames;
   });
-  const metrics = await page.evaluate(() => ({ feedback: window.__wargraph.feedback, settle: window.__wargraph.settle, preview: window.__wargraph.preview, export: window.__wargraph.export }));
+  const metrics = await page.evaluate(() => ({ feedback: window.__wargraph.feedback, preview: window.__wargraph.preview, export: window.__wargraph.export }));
   const finalState = await snapshot(page);
   await page.evaluate(() => document.querySelector("dialog.dossier").close());
 
@@ -703,7 +759,7 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
   const g4Doc = g4Dossier.text;
   await g4Dossier.close();
   const backG3 = await d.step(scn("g3"));
-  const g4Metrics = await page.evaluate(() => ({ feedback: window.__wargraph.feedback, settle: window.__wargraph.settle }));
+  const g4Feedback = await page.evaluate(() => window.__wargraph.feedback);
   const lockFlow = await lockBinding(page, d);
   const layLocked = await layout(page);
   const carry = await relock(page, d);
@@ -727,16 +783,14 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
   const cRefusals = snapC.cardRefusals.c;
   const dossier = {
     chosenLine: plain.includes(finalState.coachLine) && plain.includes("Your selected line · preview, not locked") && plain.includes("Branch A · Early tempo jungle"),
-    referee: plain.includes("Referee alternative: "),
     simulatedCohort: !/historical/i.test(plain),
-    alternatives: ["Scaling front line", "Off-meta flex", "Early-Tempo", "Scaling Teamfight", "Pool-Starvation"].every((s) => plain.includes(s)),
-    pools: plain.includes("Remaining legal role pools") && (pools.g4JNG ?? "").split("|")[0].split(",").filter(Boolean).every((n) => plain.includes(n)),
+    alternatives: ["Scaling front line", "Off-meta flex"].every((s) => plain.includes(s)) && !/Early-Tempo|Scaling Teamfight|Pool-Starvation|Referee|nodes searched/.test(plain),
+    pools: plain.includes("Comfort picks left by role") && (pools.g4JNG ?? "").split("|")[0].split(",").filter(Boolean).every((n) => plain.includes(n)),
     macro: plain.includes("First Dragon by 14:00") && Boolean(finalState.macro) && (finalState.macro.match(/\d+–\d+%/g) ?? []).every((b) => plain.includes(b)),
     source: plain.includes("Evidence source: <strong>Simulated series</strong>"),
-    refusals: finalState.refusals.length > 0 && finalState.refusals.every((r) => plain.includes(r)),
     cost: plain.includes("What Branch A costs · against Branch B") && plain.includes("16 left · spends Cairn, Harrow, Strafe, Tidebell") && plain.includes("13 left · loses Sigil, Kite, Halo"),
     refusedLine: cRefusals.length > 0 && cRefusals.every((r) => plain.includes(`Branch C · Off-meta flex: ${r}`)),
-    g5Conditional: plain.includes("Game 5 happens only if") && !/Game 5 will be played/.test(plain),
+    noGame5Pool: plain.includes("Game 5 is not projected from Game 3") && !/Game 5 will be played|Game 5, if it happens/.test(plain),
     banReturns: plain.includes("is legal again in Game 4"),
     noCausal: !/series equity|causes|guarantee/i.test(plain),
   };
@@ -749,9 +803,8 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
   const checks = {
     ttv: ttv <= BARS.ttv,
     p95Frame: p95(frames) <= BARS.p95Frame,
-    feedback: metrics.feedback.length >= 4 && Math.max(...metrics.feedback) <= BARS.feedback,
-    settle: metrics.settle.length === 4 && Math.max(...metrics.settle) <= BARS.settle,
-    scenarioSwitch: Math.max(...g4Metrics.settle.slice(4), ...g4Metrics.feedback.slice(metrics.feedback.length)) <= BARS.settle && Math.max(...g4Metrics.feedback.slice(metrics.feedback.length)) <= BARS.feedback,
+    feedback: metrics.feedback.length === 4 && Math.max(...metrics.feedback) <= BARS.feedback,
+    scenarioSwitch: g4Feedback.length > metrics.feedback.length && Math.max(...g4Feedback.slice(metrics.feedback.length)) <= BARS.feedback,
     preview: metrics.preview.length === 1 && metrics.preview[0] <= BARS.preview,
     export: exportWall <= BARS.export,
     legalSwitchB: initial.branch === "a" && snapB.branch === "b" && snapB.supported && changed(initial, snapB),
@@ -762,24 +815,25 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
       snapB.alternative === "a" && initial.alternative === "b" &&
       snapB.response.slice(0, 3).every((n) => cell(snapB, "reply", 0).includes(n)) && initial.response.slice(0, 3).every((n) => cell(snapB, "reply", 1).includes(n)) &&
       cell(snapB, "us", 0) === "16spends Ironvale, Fenwick, Kite, Halo" && cell(snapB, "us", 1) === "16spends Cairn, Harrow, Strafe, Tidebell" &&
-      cell(snapB, "them", 0) === "13loses Sigil, Kite, Halo" && cell(snapB, "them", 1) === "16loses nothing extra" &&
+      cell(snapB, "them", 0) === "13loses Sigil, Kite, Halo" && cell(snapB, "them", 1) === "16" &&
       nextComfort(snapB, 0) === 16 && nextComfort(snapB, 1) === 13 && nextComfort(initial, 0) === 16 && nextComfort(initial, 1) === 16 &&
-      cell(snapB, "dragon", 0).startsWith("20–25%") && cell(snapB, "dragon", 1).startsWith("55–60%") &&
-      snapB.macro.includes(cell(snapB, "dragon", 0).slice(0, 6)) && initial.macro.includes(cell(snapB, "dragon", 1).slice(0, 6)) &&
+      snapB.cardDragon.b === "20–25%" && snapB.cardDragon.a === "55–60%" && snapB.cardDragon.c === null &&
+      snapB.macro.includes(snapB.cardDragon.b) && initial.macro.includes(snapB.cardDragon.a) &&
       snapB.cost.reply.length === 2,
+    oneTelling: [initial, snapB, snapC, g4A].every((s) => Object.keys(s.cost).join() === "reply,us,them" && JSON.stringify(s.cardDragon) === JSON.stringify(s.scenario === "g3" ? initial.cardDragon : g4A.cardDragon)),
     refusalBeforeEvidence:
       [initial, snapB, snapC, g4A, g4C].every((s) => !s.whyOpen && s.cardRefusals.c.length >= 1 && s.cardRefusals.a.length === 0 && s.cardRefusals.b.length === 0) &&
-      JSON.stringify(cRefusals) === JSON.stringify(snapC.refusals.slice(0, cRefusals.length)) && /^Needs a scrim/i.test(cell(snapC, "dragon", 0)) &&
+      JSON.stringify(cRefusals) === JSON.stringify(snapC.refusals) && snapC.cardDragon.c === null && g4C.cardDragon.c === null &&
       JSON.stringify(g4C.cardRefusals.c) === JSON.stringify(g4C.refusals.slice(0, g4C.cardRefusals.c.length)),
-    plannersScoredAndRefused: snaps.every((s) => s.planners.some((p) => p.status === "scored") && s.planners.some((p) => p.status === "refused")),
-    plannersDistinct: snaps.every((s) => new Set(s.planners.map((p) => p.line)).size === 3),
-    prepCallChanges: snaps.some((s) => s.callChange === "changes"),
+    lockNamesTheLine: [initial, snapB, snapC, g4A, g4B, g4C].every((s) => s.lockLabel === `Lock line ${s.branch.toUpperCase()}` && s.lockDisabled === !s.supported),
+    game5OnlyFromGame4:
+      snaps.every((s) => s.laterNote === "Game 5 is not projected from Game 3: it depends on the Game 4 draft, which continues from the line locked here." && /g4TOP:/.test(s.pools) && !/g5/.test(s.pools)) &&
+      g4Snaps.every((s) => s.laterNote === null && /g5TOP:/.test(s.pools)),
     banDoesNotCarry: [...snaps, ...g4Snaps].every((s) => s.banChip && s.banReturnsNext),
     goldOnlyWhenSupported: [...snaps, ...g4Snaps].every((s) => (s.supported ? /^[+−±]/.test(s.gold ?? "") : s.gold === null)),
-    scalingAdapts: new Set([initial, snapB, snapC].map((s) => s.planners.find((p) => p.id === "scaling").line)).size === 3 && new Set(g4Snaps.map((s) => s.planners.find((p) => p.id === "scaling").line)).size === 3,
     secondScenario:
       initial.scenario === "g3" && initial.locks === 20 && g4A.scenario === "g4" && g4A.locks === 30 && g4A.supported && g4B.supported && changed(g4A, g4B) && !g4C.supported && g4C.stamp && g4C.lockDisabled && g4C.macro === null &&
-      g4Snaps.every((s) => s.sourceBadge === "Simulated series" && !s.g5Guaranteed && s.planners.some((p) => p.status === "scored") && s.planners.some((p) => p.status === "refused")) &&
+      g4Snaps.every((s) => s.sourceBadge === "Simulated series" && !s.g5Guaranteed) &&
       /Game 4, series 2–1/.test(g4Doc) && /Game 5 happens only if/.test(g4Doc) && !/Game 5 will be played/.test(g4Doc) && /What Branch A costs · against Branch B/i.test(g4Doc) && /Game 5, if it happens · /.test(g4Doc) &&
       backG3.scenario === "g3" && backG3.pools === initial.pools && backG3.macro === initial.macro && backG3.response.join() === initial.response.join(),
     lockBinding: lockFlow.pass,
@@ -793,16 +847,18 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     sameTabLink: links.sameTab,
     sharedLinkCarriesBasis: links.shared,
     sharedLinkKeepsLocks: links.keepsLocks,
+    sharedLinkSameComparison: links.sameComparison,
+    refusedLinkLeavesPreview: links.refusedLeavesPreview,
     printOpenDossier: print.openDossier,
     printAfterReset: print.afterReset,
     storageFull: storage.quota,
     storageFullAtStart: storage.quotaAtStart,
     storageBlocked: storage.blocked,
+    resetRefusedWarns: storage.resetRefused,
     switchKeepsFocus: drawer.switchFocus,
     activeSectionTab: drawer.activeTab,
     dossierFits: drawer.dossierFits,
     lockWhy: snapC.lockWhy !== null && snapC.lockWhy.includes(snapC.refusals[0]) && snapA.lockWhy === null,
-    consequence: [initial, snapB, g4A].every((s) => /^Today · CV first dragon \d+–\d+% in similar simulated drafts, against \d+–\d+% on [ABC] \| Game \d(, if it happens)? · CV keeps \d+ comfort picks \([ABC]: \d+\) · HF keeps \d+ \([ABC]: \d+\)$/.test(s.consequence)) && snapC.consequence.startsWith(`Today · no first-dragon estimate · ${snapC.refusals[0]}`),
     evidenceLinks: keyboardReach && [lay0, layG4].every((l) => l.evidenceLinks),
     noGuaranteedGame5: [...snaps, ...g4Snaps].every((s) => !s.g5Guaranteed),
     dossier: Object.values(dossier).every(Boolean),
@@ -810,8 +866,8 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     noClipping: lays.every((l) => l.clipped.length === 0 && l.covered === 0),
     noScroll: lays.every((l) => l.stageScroll <= 1 && l.pageScroll <= 1),
     noOverflowX: lays.every((l) => l.overflowX <= 0),
-    targets: !size.mobile || ([lay0, layC, layG4, layLocked].every((l) => Object.values(l.targets).every((v) => v >= BARS.target)) && dossierTargets >= BARS.target && [sheet.lay, sheet.agentsLay].every((l) => Object.values(l.targets).every((v) => v >= BARS.target))),
-    phoneFont: !size.mobile || ([...lays].every((l) => l.minFont.pass) && [sheet.lay, sheet.macroLay, sheet.agentsLay].every((l) => l.minFont.size >= BARS.phoneFont)),
+    targets: !size.mobile || ([lay0, layC, layG4, layLocked].every((l) => Object.values(l.targets).every((v) => v >= BARS.target)) && dossierTargets >= BARS.target && [sheet.lay, sheet.poolsLay].every((l) => Object.values(l.targets).every((v) => v >= BARS.target))),
+    phoneFont: !size.mobile || ([...lays].every((l) => l.minFont.pass) && [sheet.lay, sheet.macroLay, sheet.poolsLay].every((l) => l.minFont.size >= BARS.phoneFont)),
     noErrors: errors.length === 0,
     noExternal: external.length === 0,
   };
@@ -823,21 +879,20 @@ async function trial(browser, base, size, index, shotsDir, downloadsDir, video) 
     maxFrame: round(Math.max(...frames)),
     frames: frames.length,
     feedback: metrics.feedback.map(round),
-    settle: metrics.settle.map(round),
     preview: round(metrics.preview[0]),
     exportInPage: round(metrics.export[0]),
     exportWall,
     targets: Object.fromEntries(Object.entries({ ...lay0.targets, ...Object.fromEntries(Object.entries(sheet.lay.targets).map(([k, v]) => [`sheet-${k}`, v])) }).map(([k, v]) => [k, round(v)])),
     dossierTargets: round(dossierTargets),
-    minFont: [...lays.map((l) => l.minFont), sheet.lay.minFont, sheet.macroLay.minFont, sheet.agentsLay.minFont].map((m) => ({ size: round(m.size), text: m.text })),
+    minFont: [...lays.map((l) => l.minFont), sheet.lay.minFont, sheet.macroLay.minFont, sheet.poolsLay.minFont].map((m) => ({ size: round(m.size), text: m.text })),
     labels: { ...sheet.macroLay.labels, minPx: round(sheet.macroLay.labels.minPx) },
     scroll: lays.map((l) => ({ stage: round(l.stageScroll), page: round(l.pageScroll), x: round(l.overflowX), covered: l.covered })),
-    scenarioSettle: g4Metrics.settle.slice(4).map(round),
-    g4: g4Snaps.map((s) => ({ branch: s.branch, supported: s.supported, locks: s.locks, gold: s.gold, macro: s.macro, planners: s.planners.map((p) => `${p.id}:${p.status}:${p.line}`) })),
+    scenarioFeedback: g4Feedback.slice(metrics.feedback.length).map(round),
+    g4: g4Snaps.map((s) => ({ branch: s.branch, supported: s.supported, locks: s.locks, gold: s.gold, macro: s.macro })),
     clipped: lays.map((l) => l.clipped),
     cost: { alternative: snapB.alternative, rows: snapB.cost },
     cardRefusals: cRefusals,
-    snaps: snaps.map((s) => ({ branch: s.branch, supported: s.supported, response: s.response.slice(0, 3), macro: s.macro, stamp: s.stamp, lockDisabled: s.lockDisabled, call: s.callChange, consequence: s.consequence, planners: s.planners.map((p) => `${p.id}:${p.status}${p.call ? `:${p.call}` : ""}`) })),
+    snaps: snaps.map((s) => ({ branch: s.branch, supported: s.supported, response: s.response.slice(0, 3), macro: s.macro, stamp: s.stamp, lockDisabled: s.lockDisabled, lockLabel: s.lockLabel, cardDragon: s.cardDragon })),
     dossier,
     lockFlow: lockFlow.seen.map((x) => `${x.scenario}${x.branch}${x.locked ? "L" : ""}`).join(" "),
     carry: carry.seen,
@@ -887,7 +942,7 @@ async function main() {
       for (let i = 1; i <= TRIALS; i++) {
         const r = await trial(browser, base, size, i, shotsDir, downloadsDir, null);
         results.push(r);
-        console.log(`${size.name} trial ${i}: ${r.pass ? "PASS" : "FAIL"} ttv=${r.ttv} p95=${r.p95Frame} feedback=${r.feedback.join("/")} settle=${r.settle.join("/")} preview=${r.preview} export=${r.exportWall}${r.pass ? "" : " failed=" + Object.entries(r.checks).filter(([, v]) => !v).map(([k]) => k).join(",") + " lockFlow=" + r.lockFlow + " carry=" + r.carry.join(" / ") + " clipped=" + JSON.stringify(r.clipped) + " scroll=" + JSON.stringify(r.scroll) + " min=" + JSON.stringify(r.minFont) + " targets=" + JSON.stringify(r.targets) + " errors=" + JSON.stringify(r.errors)}`);
+        console.log(`${size.name} trial ${i}: ${r.pass ? "PASS" : "FAIL"} ttv=${r.ttv} p95=${r.p95Frame} feedback=${r.feedback.join("/")} preview=${r.preview} export=${r.exportWall}${r.pass ? "" : " failed=" + Object.entries(r.checks).filter(([, v]) => !v).map(([k]) => k).join(",") + " lockFlow=" + r.lockFlow + " carry=" + r.carry.join(" / ") + " clipped=" + JSON.stringify(r.clipped) + " scroll=" + JSON.stringify(r.scroll) + " min=" + JSON.stringify(r.minFont) + " targets=" + JSON.stringify(r.targets) + " errors=" + JSON.stringify(r.errors)}`);
       }
       const first = results.find((r) => r.size === size.name && r.trial === 1);
       for (const s of first.shots) fs.copyFileSync(s.file, path.join(reportDir, s.label ? `${size.name}-g4.png` : `${size.name}-${s.t}s.png`));
@@ -913,7 +968,6 @@ async function main() {
       ttv: { median: median(rs.map((r) => r.ttv)), max: Math.max(...rs.map((r) => r.ttv)) },
       p95Frame: { median: median(rs.map((r) => r.p95Frame)), max: Math.max(...rs.map((r) => r.p95Frame)) },
       feedback: { max: Math.max(...rs.flatMap((r) => r.feedback)) },
-      settle: { max: Math.max(...rs.flatMap((r) => r.settle)) },
       preview: { max: Math.max(...rs.map((r) => r.preview)) },
       export: { max: Math.max(...rs.map((r) => r.exportWall)) },
       minPhoneFont: size.mobile ? Math.min(...rs.flatMap((r) => r.minFont.map((m) => m.size))) : null,

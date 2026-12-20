@@ -356,6 +356,11 @@
   white-space: nowrap;
 }
 
+.pools tbody th,
+.pools td {
+  vertical-align: top;
+}
+
 .pools thead th {
   border-top: 0;
   font: 600 11px/1 var(--mono);
@@ -384,50 +389,39 @@
   vertical-align: -1px;
 }
 
-.pbar {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-right: 12px;
+.pteam {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 2px 0;
+  white-space: normal;
 }
 
-.pbar i {
-  width: 11px;
-  height: 9px;
-  border-radius: 2px;
-  background: #151b23;
+.pteam b {
+  flex: none;
+  min-width: 10px;
+  font: 700 12.5px/1.3 var(--mono);
 }
 
-.pbar.us i.on {
-  background: var(--us);
-}
-
-.pbar.them i.on {
-  background: var(--them);
-}
-
-.pbar b {
-  font: 700 12px/1 var(--mono);
-  margin-left: 5px;
-  min-width: 8px;
-}
-
-.pbar.us b {
+.pteam.us b {
   color: var(--us);
 }
 
-.pbar.them b {
+.pteam.them b {
   color: var(--them);
 }
 
-.pools td.changed {
-  animation: flash 700ms var(--ease-out);
+.pnames {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--text-2);
 }
 
-@keyframes flash {
-  from {
-    background: rgba(194, 245, 75, 0.22);
-  }
+.pools-note {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-3);
 }
 
 .returns {
@@ -450,164 +444,6 @@
   color: var(--them);
 }
 
-.callbox {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 12px;
-  padding: 11px 12px;
-  border: 1px solid var(--line-2);
-  border-radius: 7px;
-  background: var(--bg-2);
-}
-
-.callbox .call-top {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.callbox .by {
-  font: 500 12px/1 var(--mono);
-  color: var(--text-3);
-}
-
-.callbox .from {
-  font: 500 12.5px/1.2 var(--mono);
-  color: var(--text-3);
-  text-decoration: line-through;
-}
-
-.callbox .to {
-  font: 600 13.5px/1.2 var(--mono);
-  color: var(--text);
-}
-
-.agent-list {
-  display: grid;
-  gap: 8px;
-}
-
-.agent {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 12px 14px;
-  border: 1px solid var(--line-2);
-  border-radius: 7px;
-  background: var(--panel);
-  transition: opacity 200ms var(--ease-out), border-color 200ms ease;
-}
-
-.agent.pending {
-  opacity: 0.35;
-}
-
-.agent.prep {
-  border-color: var(--call);
-  background: linear-gradient(180deg, rgba(194, 245, 75, 0.07), rgba(194, 245, 75, 0.02));
-}
-
-.agent.refused {
-  border-style: dashed;
-  border-color: rgba(255, 181, 71, 0.5);
-  background: repeating-linear-gradient(135deg, rgba(255, 181, 71, 0.035) 0 6px, transparent 6px 12px), var(--panel);
-}
-
-.ai {
-  width: 24px;
-  height: 24px;
-  fill: none;
-  stroke: var(--text-2);
-  stroke-width: 1.6;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.agent.prep .ai {
-  stroke: var(--call);
-}
-
-.agent.refused .ai {
-  stroke: var(--thin);
-}
-
-.ag-main {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ag-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-
-.ag-top b {
-  font-size: 14.5px;
-  font-weight: 650;
-}
-
-.nodes {
-  margin-left: auto;
-  font: 500 11px/1 var(--mono);
-  color: var(--text-3);
-}
-
-.ag-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  font: 500 12.5px/1.2 var(--mono);
-  color: var(--text);
-}
-
-.ag-line span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.ag-line .glyph {
-  color: var(--us);
-}
-
-.agent.refused .ag-line {
-  color: var(--text-3);
-  text-decoration: line-through;
-}
-
-.ag-why {
-  font-size: 12px;
-  color: var(--text-3);
-}
-
-.agent.refused .ag-why {
-  color: var(--thin);
-}
-
-.ag-score {
-  display: grid;
-  gap: 4px;
-  justify-items: end;
-}
-
-.ag-score b {
-  font: 700 19px/1 var(--mono);
-  color: var(--text);
-}
-
-.agent.prep .ag-score b {
-  color: var(--call);
-}
-
-.ag-score small {
-  font: 500 11px/1 var(--font);
-  color: var(--text-3);
-}
-
 @media (max-width: 600px) {
   .macro-viz {
     grid-template-columns: minmax(0, 1fr);
@@ -628,33 +464,13 @@
   .pools thead th:first-child {
     width: 84px;
   }
-  .pbar {
-    margin-right: 8px;
+  .pteam {
+    gap: 6px;
   }
-  .pbar i,
+  .pnames {
+    font-size: 11.5px;
+  }
   .returns {
-    display: none;
-  }
-  .pbar b {
-    margin: 0;
-    font-size: 13px;
-  }
-  .agent {
-    grid-template-columns: 22px minmax(0, 1fr);
-    gap: 10px;
-    padding: 11px 12px;
-  }
-  .agent .ag-score,
-  .agent > .stamp {
-    grid-column: 2;
-    justify-items: start;
-  }
-  .ag-score {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
-  .ag-top {
-    flex-wrap: wrap;
+    font-size: 11px;
   }
 }

@@ -58,8 +58,7 @@ export function continueSeries(world: World, from: Scenario, branch: Branch, tem
       chosen.push(pick);
       return [pick, role];
     });
-    const intent = now.reduce((text, [pick], i) => text.split(b.now[i][0]).join(pick), b.intent);
-    return { ...b, now, intent };
+    return { ...b, now };
   });
   return {
     ...template,

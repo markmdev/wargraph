@@ -5,18 +5,17 @@ import "./evidence.css";
 import "./dossier.css";
 import { ROLES, ROLE_LABEL, champ, type Role } from "./champions.ts";
 import { FLOOR } from "./cohort.ts";
-import { buildDossier, columnTitle, dragonLabels, SOURCE_LABEL } from "./dossier.ts";
+import { buildDossier, dragonLabels, laterGameNote, SOURCE_LABEL } from "./dossier.ts";
 import { other, picksOf, type Action } from "./fearless.ts";
 import { THEM, US } from "./history.ts";
-import { followLink, linkTo, parseLink, type Link } from "./link.ts";
+import { linkTo, openLink, parseLink, type Link } from "./link.ts";
 import { goldText } from "./macro.ts";
-import { compete, lineText, MAX_CHANGES, type Judged } from "./planners.ts";
 import { futureGames, PATCH, SCENARIOS, sideTeam, type Branch } from "./scenario.ts";
 import { goldChart, goldSpan, schematic } from "./schematic.ts";
 import { carryBanner, lockableIn, resolveScenario } from "./series.ts";
 import { guardStore, isLocked, isPristine, lockCurrent, resetSession, restoreSession, saveSession, selectBranch, selectedBranch, switchScenario as enterScenario, type StorageFailure } from "./session.ts";
 import { roleGlyphPath } from "./svg.ts";
-import { alternativeTo, bandOf, buildWorld, comfortLeft, COMFORT_GAMES, costSentences, evaluateBranch, lineCost, nextGameLabel, openRoom, replyBand, type BranchEval, type CostSide, type LineCost, type PoolColumn, type Room } from "./warroom.ts";
+import { alternativeTo, bandOf, buildWorld, COMFORT_GAMES, evaluateBranch, gameLabel, lineCost, lineText, openRoom, replyBand, type BranchEval, type CostSide, type LineCost, type PoolColumn, type Room } from "./warroom.ts";
 
 interface ProbeState {
   scenario: string;
@@ -31,9 +30,6 @@ interface ProbeState {
   lockDisabled: boolean;
   locked: boolean;
   lockedBranch: string | null;
-  planners: { id: string; status: string; line: string; call: string | null }[];
-  callChange: string;
-  prepLine: string;
   coachLine: string;
   banChip: boolean;
   banReturnsNext: boolean;
@@ -42,12 +38,15 @@ interface ProbeState {
   refusals: string[];
   carry: string | null;
   vaultG3: string[];
-  consequence: string;
+  cardDragon: Record<string, string | null>;
+  laterNote: string | null;
+  lockLabel: string;
   lockWhy: string | null;
   alternative: string;
   cost: Record<string, string[]>;
   cardRefusals: Record<string, string[]>;
   saved: boolean;
+  unsaved: string | null;
   shared: boolean;
   notice: string | null;
   whyOpen: boolean;
@@ -58,7 +57,6 @@ interface ProbeState {
 interface Probe {
   ready: number;
   feedback: number[];
-  settle: number[];
   preview: number[];
   export: number[];
   state(): ProbeState;
@@ -70,14 +68,12 @@ declare global {
   }
 }
 
-const REVEAL_MS = [110, 170, 230];
 const SECTIONS = [
   ["draft", "Draft board"],
   ["answer", "Their answer"],
   ["vault", "Fearless vault"],
   ["macro", "Macro evidence"],
-  ["pools", "Legal pools"],
-  ["strategists", "Strategists"],
+  ["pools", "Next-game pools"],
 ] as const;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -119,17 +115,13 @@ const evalOf = (room: Room, b: Branch) => {
 };
 
 const LINK_REFUSED = "That link does not match this series · showing your own draft.";
+const RESET_REFUSED = "Saved draft not cleared · a reload brings it back.";
 
 function applyLink(link: Link): string | null {
-  if (link.game !== null) {
-    const target = followLink(link, own, SCENARIOS, lockable);
-    if (!target) return LINK_REFUSED;
-    session = target.session;
-  } else if (link.line !== null) {
-    if (!session.branches.get(session.scenario)!.includes(link.line)) return LINK_REFUSED;
-    selectBranch(session, link.line);
-  }
-  persist();
+  const opened = openLink(link, session, own, SCENARIOS, lockable);
+  session = opened.session;
+  if (opened.refused) return LINK_REFUSED;
+  if (link.game !== null || link.line !== null) persist();
   return null;
 }
 
@@ -140,14 +132,12 @@ function viewOf() {
   const room = roomFor(session.scenario);
   const branch = room.scenario.branches.find((b) => b.id === selectedBranch(session))!;
   const current = evalOf(room, branch);
-  return { room, branch, current, judged: compete(room, current.projection.line), previous: null as BranchEval | null };
+  return { room, branch, current };
 }
 
 const state = {
   ...viewOf(),
-  token: 0,
-  feedbackPending: false,
-  notice: (openingRefused ? { text: openingRefused, go: null } : null) as { text: string; go: string | null } | null,
+  notice: (openingRefused ? { text: openingRefused, go: null, warn: true } : null) as { text: string; go: string | null; warn: boolean } | null,
 };
 
 function syncState() {
@@ -160,7 +150,7 @@ const lockedId = () => session.locked.get(scenario().id) ?? null;
 const allEvals = () => scenario().branches.map((b) => evalOf(state.room, b));
 const currentCost = (): LineCost => lineCost(state.room, state.current, alternativeTo(allEvals(), state.current, lockedId()));
 
-const probe: Probe = { ready: 0, feedback: [], settle: [], preview: [], export: [], state: () => probeState() };
+const probe: Probe = { ready: 0, feedback: [], preview: [], export: [], state: () => probeState() };
 window.__wargraph = probe;
 
 const afterPaint = (fn: (t: number) => void) => requestAnimationFrame(() => fn(performance.now()));
@@ -195,10 +185,8 @@ function shell() {
     <div class="lower">
       <section class="cost" data-testid="cost" aria-label="What this line costs"></section>
       <section class="actions" aria-label="Decision">
-        <div class="yours"></div>
-        <p class="consequence" data-testid="consequence"></p>
         <div class="buttons">
-          <button type="button" class="btn primary" data-testid="lock-line">Lock this line</button>
+          <button type="button" class="btn primary" data-testid="lock-line"></button>
           <button type="button" class="btn ghost" data-testid="prep-line">Prep dossier</button>
         </div>
         <p class="lock-why" data-testid="lock-why" hidden></p>
@@ -220,12 +208,7 @@ function shell() {
       <section class="answer" data-section="answer" data-testid="answer" aria-label="Opponent answer"></section>
       <section class="vault" data-section="vault" data-testid="vault" aria-label="Fearless vault"></section>
       <section class="macro" data-section="macro" data-testid="macro" aria-label="Macro pressure"></section>
-      <section class="pools" data-section="pools" data-testid="pools" aria-label="Remaining legal pools"></section>
-      <section class="strategists" data-section="strategists" data-testid="strategists" aria-label="Draft strategists">
-        <div class="sec-head"><h2>Draft strategists</h2><span class="sub">Same legal tree · ≤${MAX_CHANGES} changes · referee decides</span></div>
-        <div class="callbox" data-change=""></div>
-        <div class="agent-list" data-settled="false"></div>
-      </section>
+      <section class="pools" data-section="pools" data-testid="pools" aria-label="Comfort picks left"></section>
     </div>
   </dialog>
   <dialog class="dossier" aria-label="Series prep dossier">
@@ -261,15 +244,15 @@ function renderHead() {
 
 function renderSaved() {
   const status = $<HTMLElement>("[data-testid=saved]");
-  const unsaved = !shared() && !isPristine(own) && store.failure ? UNSAVED[store.failure] : null;
-  status.hidden = !shared() && isPristine(own);
+  const unsaved = !shared() && store.failure ? UNSAVED[store.failure] : null;
+  status.hidden = !shared() && isPristine(own) && unsaved === null;
   status.classList.toggle("warn", unsaved !== null);
   $("span", status).textContent = shared() ? "Viewing a shared link" : (unsaved ?? "Draft saved in this tab");
   $<HTMLElement>("[data-testid=reset-session]").hidden = shared();
   $<HTMLElement>("[data-testid=leave-shared]").hidden = !shared();
   const line = $<HTMLElement>("[data-testid=unsaved]");
   line.hidden = unsaved === null;
-  line.textContent = unsaved === null ? "" : `${unsaved} · it lasts until you reload`;
+  line.textContent = unsaved ?? "";
 }
 
 function renderVault() {
@@ -295,7 +278,7 @@ function renderLadder() {
     const winner = g.winner === "blue" ? g.blueTeam : g.redTeam;
     return `<li class="done ${winner === US ? "us" : "them"}"><b>G${g.number}</b><span>${short(winner)}</span></li>`;
   });
-  const live = `<li class="live"><b>G${s.game.number}</b><span>Live</span></li>`;
+  const live = `<li class="live"><b>G${s.game.number}</b><span>Now</span></li>`;
   const next = futureGames(s).map((g) =>
     g.conditional
       ? `<li class="maybe" data-conditional="true" title="Game ${g.number} only if the series is 2–2"><b>G${g.number}</b><span>Only if 2–2</span></li>`
@@ -364,11 +347,6 @@ function renderAnswer(e: BranchEval) {
     <p class="foot">Fit on earlier games only · legal champions only · team pool with league backoff</p>`;
 }
 
-function nextShort(column: PoolColumn | undefined): string {
-  if (!column) return "";
-  return column.conditional ? `G${column.game} if 2–2` : `Game ${column.game}`;
-}
-
 function renderRail() {
   const s = scenario();
   const locked = lockedId();
@@ -377,21 +355,16 @@ function renderRail() {
       const ev = evalOf(state.room, b);
       const sel = b.id === state.branch.id;
       const isLock = locked === b.id;
-      const next = ev.pools.find((c) => !c.current);
       const line = ev.projection.line;
       const pick = ([n, r]: [string, Role]) => `<span class="pk">${glyph(r, 11)}${esc(n)}</span>`;
       const dragon = ev.supported && ev.macro.bands ? bandOf(ev.macro.bands[s.game.us]) : null;
-      const status = isLock ? "Locked ✓" : ev.supported ? "Supported" : "Needs a scrim";
-      const facts = !ev.supported ? "" : `<span class="stop-facts">
-          <span class="fact"><i>${short(THEM)} answers</i><b>${esc(ev.projection.response[0]?.champion ?? "—")}</b></span>
-          ${next ? `<span class="fact"${next.conditional ? ' data-conditional="true"' : ""}><i>${nextShort(next)} comfort left</i><b><span class="t-us">CV ${comfortLeft(next, "us").length}</span><span class="t-them">HF ${comfortLeft(next, "them").length}</span></b></span>` : ""}
-          <span class="fact"><i>CV first dragon</i><b>${dragon}</b></span>
-        </span>`;
+      const status = isLock ? "Locked ✓" : ev.supported ? "" : "Needs a scrim";
+      const score = dragon ? `<span class="stop-score" data-testid="card-dragon"><i>${short(US)} first dragon by 14:00</i><b>${dragon}</b></span>` : "";
       const refusal = ev.supported ? "" : `<span class="stop-refusal" data-testid="card-refusal">${ev.refusals.map((r) => `<span>${esc(r)}</span>`).join("")}</span>`;
       return `<button type="button" role="radio" class="stop ${ev.supported ? "ok" : "off"} ${sel ? "sel" : ""} ${isLock ? "locked" : ""}" aria-checked="${sel}" data-branch="${b.id}" tabindex="${sel ? 0 : -1}">
-        <span class="stop-top"><span class="stop-l">${b.letter}</span><b class="stop-name">${esc(b.name)}</b><span class="stop-status">${status}</span></span>
+        <span class="stop-top"><span class="stop-l">${b.letter}</span><b class="stop-name">${esc(b.name)}</b>${status ? `<span class="stop-status">${status}</span>` : ""}</span>
         <span class="stop-picks">${line.slice(0, 2).map(pick).join("")}<em>now</em><span class="later">${line.slice(2).map(pick).join("")}<em>later</em></span></span>
-        ${facts}${refusal}
+        ${score}${refusal}
       </button>`;
     })
     .join("");
@@ -399,59 +372,51 @@ function renderRail() {
 }
 
 function renderCost() {
-  const s = scenario();
   const cost = currentCost();
   const sides: [CostSide, string][] = [[cost.selected, "sel"], [cost.alternative, "alt"]];
   const head = ([c, cls]: [CostSide, string]) => `<th scope="col" class="${cls} ${c.eval.supported ? "" : "off"}"><b>${c.eval.branch.letter}</b><span>${esc(c.eval.branch.name)}</span></th>`;
   const row = (key: string, label: string, hint: string, cell: (c: CostSide) => string, conditional = false) =>
     `<tr data-row="${key}"${conditional ? ' data-conditional="true"' : ""}><th scope="row">${label}<small>${hint}</small></th>${sides.map(([c, cls]) => `<td class="${cls}">${cell(c)}</td>`).join("")}</tr>`;
-  const names = (verb: string, xs: string[]) => (xs.length ? `<small>${verb} ${xs.map(esc).join(", ")}</small>` : `<small>${verb} nothing extra</small>`);
-  const next = nextGameLabel(cost);
+  const names = (verb: string, xs: string[]) => (xs.length ? `<small>${verb} ${xs.map(esc).join(", ")}</small>` : "");
+  const next = cost.game === null ? "" : gameLabel(cost.game, cost.conditional);
   const poolRows =
     cost.game === null
       ? ""
       : row("us", `${next} · CV`, "comfort picks left", (c) => `<b class="num t-us">${c.usLeft.length}</b>${names("spends", c.usSpent)}`, cost.conditional) +
         row("them", `${next} · HF`, "comfort picks left", (c) => `<b class="num t-them">${c.themLeft.length}</b>${names("loses", c.themLost)}`, cost.conditional);
-  const dragon = (c: CostSide) => (c.dragon ? `<b class="num">${bandOf(c.dragon)}</b><small>in similar simulated drafts</small>` : `<span class="stamp small">Needs a scrim</span><small>estimate withheld · off support</small>`);
-  const against = cost.alternative.eval.branch.id === lockedId() ? "against your locked line" : "against the supported alternative";
-  $<HTMLElement>(".cost").dataset.alternative = cost.alternative.eval.branch.id;
-  $(".cost").innerHTML = `<div class="sec-head"><h2>What ${cost.selected.eval.branch.letter} costs</h2><span class="sub">${against} · ${cost.alternative.eval.branch.letter}</span></div>
+  const other = cost.alternative.eval.branch;
+  $<HTMLElement>(".cost").dataset.alternative = other.id;
+  $(".cost").innerHTML = `<div class="sec-head"><h2>What ${cost.selected.eval.branch.letter} costs</h2><span class="sub">against ${other.letter}${other.id === lockedId() ? " · the locked line" : ""}</span></div>
     <table><thead><tr><th scope="col"><span class="sr">Measure</span></th>${sides.map(head).join("")}</tr></thead><tbody>
       ${row("reply", `${short(THEM)} answers`, answerSeat(), (c) => `<span class="reply">${c.reply.map((r) => `<span class="rp">${glyph(r.role, 11)}${esc(r.champion)}<i>${replyBand(r)}</i></span>`).join("")}</span>`)}
       ${poolRows}
-      ${row("dragon", "CV first dragon", `Game ${s.game.number} · by 14:00`, dragon)}
     </tbody></table>
-    <p class="cost-note">Comfort pick = ${COMFORT_GAMES}+ games in its role · bands are descriptive, not a causal effect</p>`;
+    <p class="cost-note">Comfort pick = ${COMFORT_GAMES}+ games in its role · first-dragon bands describe similar simulated drafts, not a causal effect</p>`;
 }
 
-function poolCell(cell: { us: string[]; them: string[] }, prev: { us: string[]; them: string[] } | null, role: Role, game: number, back: string | null) {
-  const changed = prev && (prev.us.length !== cell.us.length || prev.them.length !== cell.them.length);
-  const bar = (n: number, cls: string) => `<span class="pbar ${cls}">${Array.from({ length: 5 }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}<b>${n}</b></span>`;
-  return `<td class="${changed ? "changed" : ""}" data-role="${role}" data-game="g${game}" data-us="${esc(cell.us.join(","))}" data-them="${esc(cell.them.join(","))}">
-    ${bar(cell.us.length, "us")}${bar(cell.them.length, "them")}${back ? `<em class="returns">${esc(back)} back</em>` : ""}</td>`;
+function poolCell(column: PoolColumn, role: Role, back: string | null) {
+  const cell = column.cells[role];
+  const team = (names: string[], cls: string) => `<span class="pteam ${cls}"><b>${names.length}</b><span class="pnames">${names.length ? names.map(esc).join(", ") : "none left"}</span></span>`;
+  return `<td data-role="${role}" data-game="g${column.game}" data-us="${esc(cell.us.join(","))}" data-them="${esc(cell.them.join(","))}">
+    ${team(cell.us, "us")}${team(cell.them, "them")}${back ? `<em class="returns">${esc(back)} back</em>` : ""}</td>`;
 }
 
 function renderPools(e: BranchEval) {
   const s = scenario();
-  const cols: PoolColumn[] = e.pools;
-  const prev = state.previous?.pools.length === cols.length ? state.previous.pools : null;
-  const [now, next] = cols;
+  const { now, next } = e.pools;
   const rows = ROLES.map((r) => {
     const back = next && next.cells[r].us.includes(s.ban) && !now.cells[r].us.includes(s.ban) ? s.ban : null;
-    const cells = cols.map((c, i) => poolCell(c.cells[r], c.current ? null : prev?.[i]?.cells[r] ?? null, r, c.game, i === 1 ? back : null)).join("");
-    return `<tr><th scope="row">${glyph(r, 12)}<span>${ROLE_LABEL[r]}</span></th>${cells}</tr>`;
+    return `<tr><th scope="row">${glyph(r, 12)}<span>${ROLE_LABEL[r]}</span></th>${poolCell(now, r, null)}${next ? poolCell(next, r, back) : ""}</tr>`;
   }).join("");
-  const head = cols
-    .map((c) => {
-      const long = c.current ? `Game ${c.game} · now` : c.conditional ? `Game ${c.game} · if it happens · ${world.g5.band}` : `Game ${c.game} · after this line`;
-      const shortText = c.current ? `G${c.game} now` : c.conditional ? `G${c.game} if 2–2` : `G${c.game} next`;
-      return `<th scope="col"${c.conditional ? ' data-conditional="true"' : ""}${c.current ? ' class="now"' : ""}><span class="long">${esc(long)}</span><span class="short">${esc(shortText)}</span></th>`;
-    })
-    .join("");
-  $<HTMLElement>(".pools").dataset.cols = String(cols.length);
-  $(".pools").innerHTML = `<div class="sec-head"><h2>Remaining legal pools</h2><span class="sub">Comfort picks (${COMFORT_GAMES}+ games) left after Fearless locks · <span class="k us">CV</span> <span class="k them">HF</span></span></div>
-    <table><thead><tr><th scope="col"><span class="sr">Role</span></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
-  $(".pools table").setAttribute("aria-label", cols.map(columnTitle).join(", "));
+  const nextHead = !next
+    ? ""
+    : next.conditional
+      ? `<th scope="col" data-conditional="true"><span class="long">Game ${next.game} · if it happens · ${world.g5.band}</span><span class="short">G${next.game} if 2–2</span></th>`
+      : `<th scope="col"><span class="long">Game ${next.game} · after this line</span><span class="short">G${next.game} next</span></th>`;
+  const later = next && !next.conditional ? `<p class="pools-note" data-testid="later-note" data-conditional="true">${esc(laterGameNote(s.game.number))}</p>` : "";
+  $(".pools").innerHTML = `<div class="sec-head"><h2>Comfort picks left</h2><span class="sub">${COMFORT_GAMES}+ games in role, still legal after Fearless locks · <span class="k us">CV</span> <span class="k them">HF</span></span></div>
+    <table><thead><tr><th scope="col"><span class="sr">Role</span></th><th scope="col" class="now"><span class="long">Game ${now.game} · now</span><span class="short">G${now.game} now</span></th>${nextHead}</tr></thead><tbody>${rows}</tbody></table>${later}`;
+  $(".pools table").setAttribute("aria-label", [`Game ${now.game} now`, ...(next ? [gameLabel(next.game, next.conditional)] : [])].join(", "));
 }
 
 function renderMacro(e: BranchEval) {
@@ -483,74 +448,21 @@ function renderMacro(e: BranchEval) {
     </div>`;
 }
 
-function agentIcon(id: string) {
-  if (id === "tempo") return `<svg viewBox="0 0 24 24" class="ai"><path d="M13 2 L5 14 H11 L10 22 L19 9 H13 Z"/></svg>`;
-  if (id === "scaling") return `<svg viewBox="0 0 24 24" class="ai"><path d="M4 20 L4 14 M10 20 L10 10 M16 20 L16 6 M22 20 L22 3"/></svg>`;
-  return `<svg viewBox="0 0 24 24" class="ai"><circle cx="12" cy="12" r="8"/><path d="M6 18 L18 6"/></svg>`;
-}
-
-function renderAgents(pending: boolean) {
-  const s = scenario();
-  const list = $<HTMLElement>(".agent-list");
-  list.dataset.settled = String(!pending);
-  list.innerHTML = state.judged
-    .map((j, i) => {
-      const status = j.status === "scored" ? "scored" : "refused";
-      const chipHtml = j.call === "prep" ? `<span class="chip chip-call">Prep call</span>` : j.call === "tie" ? `<span class="chip tie">Tie</span>` : j.status === "scored" ? `<span class="chip">Scored</span>` : "";
-      const right = j.status === "scored" ? `<div class="ag-score"><b>${j.band}</b><small>${s.game.us} first dragon</small></div>` : `<span class="stamp small">Needs a scrim</span>`;
-      const why = j.status === "scored" ? `${esc(j.spec.objective)} · ${j.changes === 0 ? "keeps your line" : `${j.changes} change${j.changes > 1 ? "s" : ""} to your line`}` : `Off support · ${esc(j.reasons.length > 1 ? `CV has under ${COMFORT_GAMES} games on ${j.reasons.length} of these picks` : j.reasons[0])}`;
-      return `<article class="agent ${status} ${j.call ?? ""} ${pending ? "pending" : ""}" data-agent="${j.spec.id}" style="--i:${i}">
-        ${agentIcon(j.spec.id)}
-        <div class="ag-main"><div class="ag-top"><b>${esc(j.spec.name)}</b>${chipHtml}<span class="nodes">${j.nodes} nodes</span></div>
-          <div class="ag-line">${j.line.map(([n, r]) => `<span>${glyph(r, 11)}${esc(n)}</span>`).join("")}</div>
-          <div class="ag-why">${why}</div></div>
-        ${right}
-      </article>`;
-    })
-    .join("");
-}
-
-function prepCall(): Judged | null {
-  return state.judged.find((j) => j.call === "prep") ?? null;
-}
-
-function renderCallbox() {
-  const call = $<HTMLElement>(".callbox");
-  const prep = prepCall();
-  const coach = lineText(state.current.projection.line);
-  if (!prep) {
-    call.dataset.change = "none";
-    call.innerHTML = `<span class="chip warn">No scored line</span>`;
-    return;
-  }
-  const changes = lineText(prep.line) !== coach;
-  call.dataset.change = changes ? "changes" : "same";
-  call.innerHTML = `<div class="call-top"><span class="chip ${changes ? "chip-call" : ""}">${changes ? "Prep call changes the line" : "Prep call keeps the line"}</span><span class="by">${esc(prep.spec.name)} · ${prep.band}</span></div>
-    ${changes ? `<div class="from">${esc(coach)}</div>` : ""}<div class="to">${esc(lineText(prep.line))}</div>`;
-}
-
 function renderDecision() {
   const e = state.current;
-  const cost = currentCost();
-  const cons = $<HTMLElement>(".consequence");
-  cons.innerHTML = costSentences(cost, short(US), short(THEM)).map((t) => `<span>${esc(t)}</span>`).join("");
-  cons.dataset.conditional = String(cost.conditional);
-  $(".yours").innerHTML = `<p class="yours-k">Your line<b>${e.branch.letter} · ${esc(e.branch.name)}</b></p>
-    <p class="yours-line">${e.projection.line.map(([n, r]) => `<span>${glyph(r, 12)}${esc(n)}</span>`).join("")}</p>`;
   const why = $<HTMLElement>(".lock-why");
   why.hidden = e.supported && !shared();
   why.textContent = !e.supported ? `Can't lock ${e.branch.letter} · ${e.refusals[0] ?? "off support"}` : shared() ? "Shared link · open your own draft to lock a line" : "";
   const lock = $<HTMLButtonElement>("[data-testid=lock-line]");
   const locked = isLocked(session) && e.supported;
   lock.disabled = !e.supported || shared();
-  lock.textContent = locked ? "Locked ✓" : "Lock this line";
+  lock.textContent = locked ? `Line ${e.branch.letter} locked ✓` : `Lock line ${e.branch.letter}`;
   lock.classList.toggle("done", locked);
   const notice = $<HTMLElement>("[data-testid=notice]");
   notice.hidden = !state.notice;
+  notice.classList.toggle("warn", Boolean(state.notice?.warn));
   notice.innerHTML = state.notice ? `<span>${esc(state.notice.text)}</span>${state.notice.go ? `<button type="button" data-go="${state.notice.go}">Open ${esc(SCENARIOS.find((s) => s.id === state.notice!.go)!.tabShort)} →</button>` : ""}` : "";
-  const prep = prepCall();
-  const differs = prep && lineText(prep.line) !== lineText(e.projection.line);
-  $(".why-open small").textContent = `Draft board · ${state.room.locks.size}-pick vault · evidence${differs ? " · a strategist disagrees" : ""}`;
+  $(".why-open small").textContent = `Draft board · ${state.room.locks.size}-pick vault · evidence`;
 }
 
 function renderWhyBar() {
@@ -562,7 +474,7 @@ function renderWhyBar() {
   $$<HTMLAnchorElement>(".why-nav a").forEach((a) => a.setAttribute("href", linkTo(session, a.dataset.section!)));
 }
 
-function renderAll(pendingAgents: boolean) {
+function renderAll(entering: boolean) {
   const e = state.current;
   renderDraft(e);
   renderAnswer(e);
@@ -570,12 +482,10 @@ function renderAll(pendingAgents: boolean) {
   renderPools(e);
   renderRail();
   renderCost();
-  renderAgents(pendingAgents);
-  renderCallbox();
   renderDecision();
   renderWhyBar();
   renderSaved();
-  $(".stage").classList.toggle("enter", pendingAgents);
+  $(".stage").classList.toggle("enter", entering);
   document.documentElement.dataset.branch = e.branch.id;
   document.documentElement.dataset.scenario = scenario().id;
   if (whyDialog().open) writeLink(currentSection);
@@ -587,38 +497,18 @@ function renderScenario() {
   renderLadder();
 }
 
-function settle(t0: number) {
-  const token = ++state.token;
+function repaint(t0: number) {
   renderAll(true);
-  if (!state.feedbackPending) {
-    state.feedbackPending = true;
-    afterPaint((t) => {
-      probe.feedback.push(t - t0);
-      state.feedbackPending = false;
-    });
-  }
-  REVEAL_MS.forEach((ms, i) => {
-    window.setTimeout(() => {
-      if (token !== state.token) return;
-      const card = $$<HTMLElement>(".agent-list .agent")[i];
-      card.classList.remove("pending");
-      if (i === REVEAL_MS.length - 1) {
-        $<HTMLElement>(".agent-list").dataset.settled = "true";
-        afterPaint((t) => probe.settle.push(t - t0));
-      }
-    }, ms);
-  });
+  afterPaint((t) => probe.feedback.push(t - t0));
 }
 
 function select(branch: Branch, t0: number) {
   if (branch.id === state.branch.id) return;
-  const previous = state.current;
   selectBranch(session, branch.id);
   persist();
   state.notice = null;
   syncState();
-  state.previous = previous;
-  settle(t0);
+  repaint(t0);
 }
 
 function switchScenario(id: string, t0: number) {
@@ -628,7 +518,7 @@ function switchScenario(id: string, t0: number) {
   state.notice = null;
   syncState();
   renderScenario();
-  settle(t0);
+  repaint(t0);
 }
 
 function wireRail() {
@@ -747,10 +637,10 @@ function wireWhy() {
     const refused = applyLink(link);
     const dossier = $<HTMLDialogElement>("dialog.dossier");
     if (dossier.open) dossier.close();
-    state.notice = refused ? { text: refused, go: null } : null;
+    state.notice = refused ? { text: refused, go: null, warn: true } : null;
     syncState();
     renderScenario();
-    settle(performance.now());
+    repaint(performance.now());
     if (link.why !== null) openWhy(link.why || SECTIONS[0][0]);
     else if (dialog.open) dialog.close();
   });
@@ -766,28 +656,28 @@ function lock() {
   const replaced = s.branches.find((b) => b.id === session.locked.get(s.id));
   const cleared = lockCurrent(session);
   persist();
-  const letter = state.branch.letter;
   state.notice = !next
-    ? { text: `Locked ${letter}.`, go: null }
+    ? null
     : cleared.length
-      ? { text: `Locked ${letter}. Game ${next.game.number} choices cleared · they were built on ${replaced ? replaced.name : "the default preview"}.`, go: next.id }
-      : { text: `Locked ${letter}. Game ${next.game.number} now continues from this line.`, go: next.id };
+      ? { text: `Game ${next.game.number} choices cleared · they were built on ${replaced ? replaced.name : "the default preview"}.`, go: next.id, warn: false }
+      : { text: `Game ${next.game.number} now continues from line ${state.branch.letter}.`, go: next.id, warn: false };
   renderRail();
   renderCost();
   renderDecision();
+  renderWhyBar();
   renderSaved();
 }
 
-function showDraft(text: string) {
-  state.notice = { text, go: null };
+function showDraft(text: string, warn = false) {
+  state.notice = { text, go: null, warn };
   syncState();
   renderScenario();
-  settle(performance.now());
+  repaint(performance.now());
 }
 
 function reset() {
-  resetSession(own, store);
-  showDraft("Series reset · no line is locked.");
+  const refused = resetSession(own, store);
+  showDraft(refused ? RESET_REFUSED : "Series reset · no line is locked.", refused !== null);
 }
 
 function leaveShared() {
@@ -798,7 +688,7 @@ function leaveShared() {
 function fillDossier() {
   const id = lockedId();
   const locked = id ? evalOf(state.room, scenario().branches.find((b) => b.id === id)!) : null;
-  lastDossier = buildDossier(state.room, state.current, allEvals().filter((e) => e.branch.id !== state.branch.id), state.judged, locked);
+  lastDossier = buildDossier(state.room, state.current, allEvals().filter((e) => e.branch.id !== state.branch.id), locked);
   $(".dossier-body").innerHTML = lastDossier.body;
 }
 
@@ -849,7 +739,6 @@ function wireActions() {
 function probeState(): ProbeState {
   const s = scenario();
   const e = state.current;
-  const prep = prepCall();
   const g5 = $$<HTMLElement>("#app *").filter((el) => el.children.length === 0 && !el.closest("dialog.dossier") && /\b(Game 5|G5)\b/.test(el.textContent ?? ""));
   const g5Guaranteed = g5.some((el) => !el.closest("[data-conditional=true]"));
   const nextGame = futureGames(s)[0]?.number;
@@ -867,24 +756,24 @@ function probeState(): ProbeState {
     gold: document.querySelector("[data-testid=gold-14]")?.textContent ?? null,
     stamp: ($(".refuse .stamp")?.textContent ?? "") === "Needs a scrim · Off support",
     lockDisabled: $<HTMLButtonElement>("[data-testid=lock-line]").disabled,
-    locked: $<HTMLButtonElement>("[data-testid=lock-line]").textContent === "Locked ✓",
+    locked: $<HTMLButtonElement>("[data-testid=lock-line]").classList.contains("done"),
+    lockLabel: $<HTMLButtonElement>("[data-testid=lock-line]").textContent ?? "",
     lockedBranch: $<HTMLElement>(".rail .stop.locked")?.dataset.branch ?? null,
-    planners: state.judged.map((j) => ({ id: j.spec.id, status: j.status, line: lineText(j.line), call: j.call })),
-    callChange: $<HTMLElement>(".callbox").dataset.change ?? "",
-    prepLine: prep ? lineText(prep.line) : "",
     coachLine: lineText(e.projection.line),
     banChip: Boolean(document.querySelector("[data-testid=ban-chip]")?.textContent?.includes(note.text)),
     banReturnsNext: nextCells.some((td) => (td.dataset.us ?? "").split(",").includes(s.ban)),
     g5Guaranteed,
     sourceBadge: $("[data-testid=source-badge]").textContent?.trim() ?? "",
-    refusals: [...e.refusals, ...state.judged.filter((j) => j.status !== "scored").flatMap((j) => j.reasons)],
+    refusals: [...e.refusals],
     carry: $<HTMLElement>("[data-testid=carry]").hidden ? null : $("[data-testid=carry]").textContent,
-    consequence: $$(".consequence span").map(text).join(" | "),
+    cardDragon: Object.fromEntries($$<HTMLElement>(".rail .stop").map((stop) => [stop.dataset.branch!, stop.querySelector("[data-testid=card-dragon] b")?.textContent ?? null])),
+    laterNote: document.querySelector("[data-testid=later-note]")?.textContent ?? null,
     lockWhy: $<HTMLElement>(".lock-why").hidden ? null : $(".lock-why").textContent,
     alternative: $<HTMLElement>(".cost").dataset.alternative ?? "",
     cost: Object.fromEntries($$<HTMLElement>(".cost tbody tr").map((tr) => [tr.dataset.row!, $$("td", tr).map(text)])),
     cardRefusals: Object.fromEntries($$<HTMLElement>(".rail .stop").map((stop) => [stop.dataset.branch!, $$(".stop-refusal span", stop).map(text)])),
     saved: !$<HTMLElement>("[data-testid=saved]").hidden,
+    unsaved: $<HTMLElement>("[data-testid=unsaved]").hidden ? null : $("[data-testid=unsaved]").textContent,
     shared: shared(),
     notice: $<HTMLElement>("[data-testid=notice]").hidden ? null : text($("[data-testid=notice] span")),
     whyOpen: whyDialog().open,
