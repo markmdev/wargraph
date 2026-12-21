@@ -21,7 +21,7 @@ const PRIVATE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
 };
-const HTML_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const HTML_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 const toB64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
@@ -88,19 +88,52 @@ function privateResponse(body, status, type, extra = {}) {
 const json = (value, status = 200, extra = {}) => privateResponse(JSON.stringify(value), status, "application/json; charset=utf-8", extra);
 const redirect = (extra = {}) => privateResponse(null, 303, "text/plain; charset=utf-8", { Location: "/verified", ...extra });
 
-function shell(title, body) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="dark"><title>${esc(title)}</title><link rel="stylesheet" href="/scorecard.css"></head><body class="doc">${body}</body></html>`;
+const HEAD = [
+  '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+  '<meta name="robots" content="noindex">',
+  '<meta name="color-scheme" content="dark">',
+  '<meta name="theme-color" content="#0c0c0c">',
+  '<link rel="icon" type="image/svg+xml" href="/favicon.svg">',
+  '<link rel="preload" as="font" type="font/woff2" href="/fonts/hanken-grotesk.woff2" crossorigin>',
+  '<link rel="preload" as="font" type="font/woff2" href="/fonts/barlow-condensed-700.woff2" crossorigin>',
+  '<link rel="stylesheet" href="/fonts/ui.css">',
+  '<link rel="stylesheet" href="/fonts/mono.css">',
+  '<link rel="stylesheet" href="/scorecard.css">',
+].join("");
+
+function shell(title, description, body) {
+  return `<!doctype html><html lang="en"><head>${HEAD}<title>${esc(title)}</title><meta name="description" content="${esc(description)}"></head><body class="doc">${body}</body></html>`;
 }
 
 function loginPage(failed) {
-  const body = `${topbar("verified", "Judges only")}<form class="login" method="post" action="/verified/login">
-<p class="kicker">Judges only</p><h1>Judge receipts</h1>
-<p class="lede">Sign in with the judge access code from the submission to see the scorecard from the offline run on the licensed LoL starter pack and its six release-floor cards.</p>
+  const body = `${topbar("verified")}<form class="login" method="post" action="/verified/login">
+<h1>Judges’ scorecard</h1>
+<p class="lede">Enter the access code from the submission to see how WARGRAPH scored on the licensed League of Legends starter pack.</p>
 <label>Access code<input name="code" type="password" autocomplete="current-password" required maxlength="256"></label>
 ${failed ? '<p class="error" role="alert">That access code doesn’t match.</p>' : ""}
-<button type="submit">Open receipts</button></form>`;
-  return privateResponse(shell("Sign in · WARGRAPH judge receipts", body), 401, "text/html; charset=utf-8");
+<button type="submit">Sign in</button></form>`;
+  return privateResponse(shell("Sign in · WARGRAPH judges’ scorecard", "Judges and organizers sign in here to see how WARGRAPH scored on the licensed League of Legends starter pack.", body), 401, "text/html; charset=utf-8");
 }
+
+function notFoundPage(request) {
+  const body = `${topbar(null)}<main class="notfound">
+<h1>Page not found</h1>
+<a class="cta" href="/">Back to draft desk</a></main>`;
+  const html = shell("Page not found · WARGRAPH", "This WARGRAPH page does not exist.", body);
+  return privateResponse(request.method === "HEAD" ? null : html, 404, "text/html; charset=utf-8");
+}
+
+function unavailablePage(request) {
+  const body = `${topbar("verified")}<main class="notfound">
+<h1>Scorecard not ready</h1>
+<p class="lede">You’re signed in, but the judges’ scorecard hasn’t been published here yet. Please try again in a little while.</p>
+<a class="cta" href="/">Back to draft desk</a></main>`;
+  const html = shell("Scorecard not ready · WARGRAPH", "The WARGRAPH judges’ scorecard has not been published yet.", body);
+  return privateResponse(request.method === "HEAD" ? null : html, 503, "text/html; charset=utf-8");
+}
+
+const wantsHtml = (request) => (request.headers.get("Accept") ?? "").includes("text/html");
 
 function cardHtml(card, lead) {
   const figures = card.figures.map((f) => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join("");
@@ -112,14 +145,13 @@ function cardHtml(card, lead) {
 }
 
 function receiptsPage(p) {
-  const badge = p.provenance === "real_pack" ? "Judges only · real pack" : "Judges only · synthetic payload";
-  const body = `${topbar("verified", badge)}<main class="rdoc">${scorecardHtml(p.scorecard)}
+  const body = `${topbar("verified")}<main class="rdoc">${scorecardHtml(p.scorecard)}
 <section class="card" id="receipts"><h2>Release-floor receipts</h2>
 <p class="note">${esc(p.cohort)}. Fixed cards from one frozen offline run. Counts are 25-wide bands and rates 5-point bands where a cohort is shown. No per-match rows, names or model weights are stored here.</p>
 <div class="receipts">${p.cards.map((c, i) => cardHtml(c, i === 0)).join("")}</div></section>
 <form class="signout" method="post" action="/verified/logout"><span>Shown to judges and organizers for this event only. Exact late-series receipts stay on your own machine: <code>uv --directory engine run --offline wargraph local --pack &lt;path&gt;</code>.</span><button type="submit">Sign out</button></form>
 </main>`;
-  return privateResponse(shell("WARGRAPH · Judge receipts", body), 200, "text/html; charset=utf-8");
+  return privateResponse(shell("WARGRAPH — Judges’ scorecard", "How WARGRAPH scored on the licensed League of Legends starter pack, for judges and organizers.", body), 200, "text/html; charset=utf-8");
 }
 
 function parseStored(text) {
@@ -175,7 +207,7 @@ async function handleProtected(request, env, url) {
   const known = ["/verified", "/api/verified/cards", "/api/verified/scorecard"].includes(url.pathname) || (match && CARD_IDS.includes(match[1]));
   if (!known) return json({ error: "not_found" }, 404);
   const p = await loadPayload(env);
-  if (!p) return json({ error: "receipts_unavailable" }, 503);
+  if (!p) return url.pathname === "/verified" && wantsHtml(request) ? unavailablePage(request) : json({ error: "receipts_unavailable" }, 503);
   if (url.pathname === "/verified") return receiptsPage(p);
   if (url.pathname === "/api/verified/scorecard") return json(p.scorecard);
   if (match) return json(p.cards.find((c) => c.id === match[1]));
@@ -187,6 +219,7 @@ export default {
     const url = new URL(request.url);
     if (PROTECTED.test(url.pathname)) return handleProtected(request, env, url);
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
-    return env.ASSETS.fetch(request);
+    const asset = await env.ASSETS.fetch(request);
+    return asset.status === 404 ? notFoundPage(request) : asset;
   },
 };

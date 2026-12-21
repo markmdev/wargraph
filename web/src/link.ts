@@ -1,77 +1,98 @@
-import type { Scenario } from "./scenario.ts";
-import { openSession, selectBranch, selectedBranch, switchScenario, type Lockable, type Session } from "./session.ts";
-
-export interface Link {
-  why: string | null;
-  game: string | null;
-  line: string | null;
-  basis: string | null;
-  lock: string | null;
-}
+import type { Role } from "./champions.ts";
+import { assertDraft, DRAFT_ORDER, type Action, type Side } from "./fearless.ts";
+import { activeGame, vault, type CurrentGame, type SeriesState } from "./scenario.ts";
+import { createNewSeries, lineLetter, lockGame, pinnedLine, setAssignment } from "./series.ts";
 
 export interface LinkView {
-  section: string;
-  game: string;
-  line: string;
-  basis: string | null;
-  lock: string | null;
+  line?: string | null;
+  game?: number | null;
+  section?: string | null;
 }
 
-export function parseLink(hash: string): Link {
-  const q = new URLSearchParams(hash.replace(/^#/, ""));
-  return { why: q.get("why"), game: q.get("game"), line: q.get("line"), basis: q.get("basis"), lock: q.get("lock") };
+export type Link =
+  | ({ ok: true; series: SeriesState } & Required<LinkView>)
+  | { ok: false; code: "format" | "illegal" | "corrupt"; reason: string };
+
+function checksum(text: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  return (hash >>> 0).toString(36);
 }
 
-const param = (name: string, value: string | null) => (value === null ? "" : `&${name}=${value}`);
-
-export const formatLink = (view: LinkView) => `#why=${view.section}&game=${view.game}&line=${view.line}${param("basis", view.basis)}${param("lock", view.lock)}`;
-
-const gameBefore = (s: Session, game: string): string | undefined => s.order[s.order.indexOf(game) - 1];
-
-export function basisOf(s: Session, game: string): string | null {
-  const before = gameBefore(s, game);
-  return (before && s.locked.get(before)) ?? null;
+function steps(actions: readonly Action[]): string[] {
+  return actions.map((a) => a.kind === "pick" ? `${a.side}-${a.champion}-${a.role}` : `${a.side}-${a.champion}`);
 }
 
-const lockOf = (s: Session, game: string): string | null => s.locked.get(game) ?? null;
-
-export const linkTo = (s: Session, section: string) => formatLink({ section, game: s.scenario, line: selectedBranch(s), basis: basisOf(s, s.scenario), lock: lockOf(s, s.scenario) });
-
-export function followLink(link: Link, own: Session, scenarios: readonly Scenario[], lockable: Lockable): Session | null {
-  const game = link.game;
-  if (game === null || !own.order.includes(game)) return null;
-  const line = link.line ?? own.selected.get(game)!;
-  if (!own.branches.get(game)!.includes(line)) return null;
-  const view = openSession(scenarios);
-  const before = gameBefore(own, game);
-  if (link.basis !== null) {
-    if (!(before && own.branches.get(before)!.includes(link.basis) && lockable(view, before, link.basis))) return null;
-    view.selected.set(before, link.basis);
-    view.locked.set(before, link.basis);
+export function encodeLink(series: SeriesState, view: LinkView = {}): string {
+  const q = new URLSearchParams({ series: `1.${series.teamA}.${series.teamB}` });
+  if (series.nameA) q.set("nameA", series.nameA);
+  if (series.nameB) q.set("nameB", series.nameB);
+  const assignment = (g: CurrentGame) => [g.blueTeam === series.teamA ? "blue" : "red", g.firstPick];
+  for (const g of series.finishedGames) {
+    q.append("played", [...assignment(g), g.winner, ...steps(g.actions)].join("."));
+    for (const line of g.pinnedLines ?? []) q.append(`pin${g.number}`, steps(line.actions).join("."));
   }
-  if (link.lock !== null) {
-    if (!(own.branches.get(game)!.includes(link.lock) && lockable(view, game, link.lock))) return null;
-    view.locked.set(game, link.lock);
-  }
-  if (link.basis === basisOf(own, game) && link.lock === lockOf(own, game)) {
-    switchScenario(own, game);
-    selectBranch(own, line);
-    return own;
-  }
-  view.scenario = game;
-  view.selected.set(game, line);
-  return view;
+  if (series.game) q.set("draft", [...assignment(series.game), ...steps(series.game.actions)].join("."));
+  for (const line of series.pinnedLines) q.append("pin", steps(line.actions).join("."));
+  if (view.line) q.set("line", view.line);
+  if (view.game != null) q.set("game", String(view.game));
+  if (view.section) q.set("why", view.section);
+  const body = q.toString();
+  return `#${body}&check=${checksum(body)}`;
 }
 
-export function openLink(link: Link, current: Session, own: Session, scenarios: readonly Scenario[], lockable: Lockable): { session: Session; refused: boolean } {
-  const refused = { session: own, refused: true };
-  if (link.game !== null) {
-    const target = followLink(link, own, scenarios, lockable);
-    return target ? { session: target, refused: false } : refused;
+function readSteps(tokens: string[], series: SeriesState): Action[] {
+  if (tokens.length > DRAFT_ORDER.length) throw new Error("Too many draft steps");
+  const actions = tokens.map((token): Action => {
+    const [side, champion, role] = token.split("-");
+    return role === undefined
+      ? { kind: "ban", side: side as Side, champion }
+      : { kind: "pick", side: side as Side, champion, role: role as Role };
+  });
+  assertDraft(actions, activeGame(series).firstPick, vault(series));
+  return actions;
+}
+
+export function decodeLink(hash: string): Link {
+  const q = new URLSearchParams(hash.slice(1));
+  const [version, teamA, teamB] = (q.get("series") ?? "").split(".");
+  if (!hash.startsWith("#") || version !== "1" || !teamA || !teamB) return { ok: false, code: "format", reason: "Unrecognized series link" };
+  try {
+    let series = createNewSeries({
+      teamA, teamB, firstSide: "blue", firstPick: "blue",
+      nameA: q.get("nameA") ?? undefined, nameB: q.get("nameB") ?? undefined,
+    });
+    const readPins = (key: string) => q.getAll(key).map((value, i) => ({
+      letter: lineLetter(i),
+      actions: readSteps(value ? value.split(".") : [], series),
+    }));
+    const load = (value: string, finished: boolean) => {
+      const [firstSide, firstPick, ...tokens] = value.split(".");
+      series = setAssignment(series, { firstSide: firstSide as Side, firstPick: firstPick as Side });
+      const winner = finished ? tokens.shift() : null;
+      const game = { ...activeGame(series), actions: readSteps(tokens, series) };
+      series = { ...series, game, pinnedLines: readPins(finished ? `pin${game.number}` : "pin") };
+      if (finished) {
+        if (winner !== "blue" && winner !== "red") throw new Error("Invalid game winner");
+        series = lockGame(series, winner === "blue" ? game.blueTeam : game.redTeam);
+      }
+    };
+    for (const value of q.getAll("played")) load(value, true);
+    const draft = q.get("draft");
+    if (draft !== null) load(draft, false);
+    else if (series.game) throw new Error("Missing active game");
+    else if (q.has("pin")) throw new Error("The series is over");
+    const line = q.get("line");
+    const game = q.has("game") ? Number(q.get("game")) : null;
+    const section = q.get("why");
+    if (line !== null) pinnedLine(series, line);
+    if (game !== null && !series.finishedGames.some((g) => g.number === game)) throw new Error("Invalid reviewed game");
+    if (section !== null && !/^[a-z]+$/.test(section)) throw new Error("Invalid evidence section");
+    const view = { line, game, section };
+    if (encodeLink(series, view) !== hash) return { ok: false, code: "corrupt", reason: "The series link is incomplete or has changed" };
+    return { ok: true, series, ...view };
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return { ok: false, code: "illegal", reason: error.message };
   }
-  if (link.basis !== null || link.lock !== null) return refused;
-  if (link.line === null) return { session: current, refused: false };
-  if (!current.branches.get(current.scenario)!.includes(link.line)) return refused;
-  selectBranch(current, link.line);
-  return { session: current, refused: false };
 }

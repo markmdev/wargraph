@@ -16,3 +16,20 @@ export function roleGlyphPath(role: Role, s = 6): string {
     }
   }
 }
+
+export function glyph(role: Role, size = 12, cls = ""): string {
+  const r = size / 2;
+  return `<svg class="glyph ${cls}" width="${size}" height="${size}" viewBox="${-r - 1} ${-r - 1} ${size + 2} ${size + 2}" aria-hidden="true"><path d="${roleGlyphPath(role, r)}"/></svg>`;
+}
+
+export const MARK = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-blue" d="M6.5 6.5v19"/><path class="mark-red" d="M25.5 6.5v19"/><path class="mark-snake" d="M11.6 8.6 20.4 13.6 11.6 18.4 20.4 23.4"/></svg>`;
+
+const icon = (d: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+
+export const ICON = {
+  chevron: icon("M7 10l5 5 5-5"),
+  close: icon("M6 6l12 12M18 6L6 18"),
+  search: icon("M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14ZM20 20l-4-4"),
+  undo: icon("M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12h-1"),
+  check: icon("M5 12.5l4.5 4.5L19 7.5"),
+};

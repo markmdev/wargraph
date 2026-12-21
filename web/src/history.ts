@@ -2,9 +2,31 @@ import { CHAMPIONS, ROLES, champ, playsRole, type Role } from "./champions.ts";
 import { DRAFT_ORDER, other, stepSide, type Action, type GameRecord, type Side } from "./fearless.ts";
 import { seeded, type Rng } from "./rng.ts";
 
-export const US = "Cirrus Vanguard";
-export const THEM = "Halcyon Forge";
-export const TEAMS = [US, THEM, "Atlas Meridian", "Kestrel Union", "Ironbloom", "Solstice Nine", "Verdant Arc", "Polaris Sound", "Brightwater", "Northgate"] as const;
+export interface Team {
+  readonly id: string;
+  readonly name: string;
+  readonly tag: string;
+}
+
+export const TEAMS: readonly Team[] = [
+  { id: "cirrus", name: "Cirrus Vanguard", tag: "CV" },
+  { id: "halcyon", name: "Halcyon Forge", tag: "HF" },
+  { id: "atlas", name: "Atlas Meridian", tag: "AM" },
+  { id: "kestrel", name: "Kestrel Union", tag: "KU" },
+  { id: "ironbloom", name: "Ironbloom", tag: "IB" },
+  { id: "solstice", name: "Solstice Nine", tag: "SN" },
+  { id: "verdant", name: "Verdant Arc", tag: "VA" },
+  { id: "polaris", name: "Polaris Sound", tag: "PS" },
+  { id: "brightwater", name: "Brightwater", tag: "BW" },
+  { id: "northgate", name: "Northgate", tag: "NG" },
+];
+
+export function teamById(id: string): Team {
+  const team = TEAMS.find((t) => t.id === id);
+  if (!team) throw new Error("Unknown team");
+  return team;
+}
+
 export const PATCHES = ["6.04", "6.05", "6.06", "6.07"] as const;
 export const CURRENT_PATCH = PATCHES[PATCHES.length - 1];
 export const HISTORY_SEED = 20261202;
@@ -22,14 +44,14 @@ export interface HistoryGame extends GameRecord {
 export type Comfort = Record<Role, Record<string, number>>;
 
 const FIXED: Record<string, Partial<Record<Role, string[]>>> = {
-  [US]: {
+  cirrus: {
     TOP: ["Kestrin", "Talus", "Cairn", "Ironvale", "Halbrecht", "Greave"],
     JNG: ["Corvid", "Sable", "Harrow", "Gloam", "Fenwick", "Nettle"],
     MID: ["Ember", "Tessera", "Rune", "Quasar", "Nocta", "Flux"],
     BOT: ["Bolt", "Lance", "Strafe", "Kite", "Dart", "Volley"],
     SUP: ["Anchorite", "Oriel", "Tidebell", "Halo", "Bulwark", "Vigil"],
   },
-  [THEM]: {
+  halcyon: {
     TOP: ["Basalt", "Morrow", "Obelisk", "Greave", "Vantor", "Rampart"],
     JNG: ["Quarry", "Vesper", "Dusk", "Mire", "Thicket", "Lynx"],
     MID: ["Aether", "Iridel", "Prism", "Glint", "Quasar", "Sigil"],
@@ -173,15 +195,15 @@ export interface History {
 
 export function buildHistory(seed = HISTORY_SEED, seriesCount = 270): History {
   const rng = seeded(seed);
-  const comfort = Object.fromEntries(TEAMS.map((t) => [t, comfortFor(t, rng)]));
+  const comfort = Object.fromEntries(TEAMS.map(({ id }) => [id, comfortFor(id, rng)]));
   const metas = Object.fromEntries(PATCHES.map((p) => [p, metaFactor(p)]));
   const games: HistoryGame[] = [];
   const goldRng = seeded(seed ^ 0x51ed27);
   for (let s = 0; s < seriesCount; s++) {
     const i = Math.floor(rng() * TEAMS.length);
     const j = (i + 1 + Math.floor(rng() * (TEAMS.length - 1))) % TEAMS.length;
-    const teamA = TEAMS[i];
-    const teamB = TEAMS[j];
+    const teamA = TEAMS[i].id;
+    const teamB = TEAMS[j].id;
     const bestOf = rng() < 0.3 ? 5 : 3;
     const patch = PATCHES[Math.min(PATCHES.length - 1, Math.floor((s / seriesCount) * PATCHES.length))];
     const series = `S${String(s + 1).padStart(3, "0")}`;

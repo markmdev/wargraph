@@ -1,4 +1,4 @@
-import { BY_NAME, type Role } from "./champions.ts";
+import { BY_NAME, ROLES, type Role } from "./champions.ts";
 
 export type Side = "blue" | "red";
 export type Kind = "ban" | "pick";
@@ -13,7 +13,7 @@ export interface Action {
 export interface GameRecord {
   number: number;
   firstPick: Side;
-  actions: Action[];
+  actions: readonly Action[];
   winner: Side | null;
   blueTeam: string;
   redTeam: string;
@@ -61,6 +61,7 @@ export function checkDraft(actions: readonly Action[], firstPick: Side, locked: 
   const reasons: string[] = [];
   if (actions.length > DRAFT_ORDER.length) reasons.push(`Draft has ${actions.length} actions; the order allows 20`);
   const seen = new Set<string>();
+  const roles = new Set<string>();
   actions.forEach((a, i) => {
     if (i >= DRAFT_ORDER.length) return;
     const step = stepAt(i, firstPick);
@@ -68,14 +69,25 @@ export function checkDraft(actions: readonly Action[], firstPick: Side, locked: 
     if (!BY_NAME.has(a.champion)) reasons.push(`Step ${i + 1}: unknown champion`);
     if (seen.has(a.champion)) reasons.push(`${a.champion} is already used in this game`);
     seen.add(a.champion);
+    if (a.kind === "pick") {
+      if (!a.role || !ROLES.includes(a.role)) reasons.push(`Step ${i + 1}: pick needs a valid role`);
+      const slot = `${a.side} ${a.role}`;
+      if (roles.has(slot)) reasons.push(`Step ${i + 1}: ${slot} already filled`);
+      roles.add(slot);
+    } else if (a.role !== undefined) reasons.push(`Step ${i + 1}: a ban cannot fill a role`);
     if (locked.has(a.champion)) reasons.push(`${a.champion} is Fearless-locked by an earlier pick in this series`);
   });
   return { legal: reasons.length === 0, reasons };
 }
 
+export function assertDraft(actions: readonly Action[], firstPick: Side, locks: ReadonlySet<string>) {
+  const verdict = checkDraft(actions, firstPick, locks);
+  if (!verdict.legal) throw new Error(verdict.reasons.join(". "));
+}
+
 export function legalNow(actions: readonly Action[], locked: ReadonlySet<string>): (name: string) => boolean {
   const used = new Set(actions.map((a) => a.champion));
-  return (name) => !locked.has(name) && !used.has(name);
+  return (name) => actions.length < DRAFT_ORDER.length && BY_NAME.has(name) && !locked.has(name) && !used.has(name);
 }
 
 export function winsOf(games: readonly GameRecord[]): Record<string, number> {
@@ -111,29 +123,3 @@ export function checkSeries(games: readonly GameRecord[], bestOf: number): Verdi
   return { legal: reasons.length === 0, reasons };
 }
 
-export interface Selection {
-  holder: string;
-  firstPick: string;
-  blue: string;
-  exception: boolean;
-}
-
-export function resolveFirstSelection(
-  holder: string,
-  challenger: string,
-  order: { team: string; take: "first" | "last" },
-  side: { team: string; take: "blue" | "red" },
-): Selection {
-  const teams = new Set([holder, challenger]);
-  if (!teams.has(order.team) || !teams.has(side.team)) throw new Error("First Selection names a team outside this game");
-  const otherTeam = (t: string) => (t === holder ? challenger : holder);
-  const firstPick = order.take === "first" ? order.team : otherTeam(order.team);
-  const blue = side.take === "blue" ? side.team : otherTeam(side.team);
-  return { holder, firstPick, blue, exception: order.team === side.team };
-}
-
-export function selectionHolder(games: readonly GameRecord[], number: number): string | null {
-  const prev = games.filter((g) => !g.remade && g.number === number - 1)[0];
-  if (!prev || !prev.winner) return null;
-  return prev.winner === "blue" ? prev.redTeam : prev.blueTeam;
-}

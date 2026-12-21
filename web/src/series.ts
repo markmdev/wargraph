@@ -1,94 +1,147 @@
-import { CHAMPIONS, champ, type Role } from "./champions.ts";
-import { legalNow, locksBefore, type Action, type GameRecord } from "./fearless.ts";
-import { US } from "./history.ts";
-import { predictPick } from "./policy.ts";
-import { PATCH, sideTeam, type Branch, type Scenario } from "./scenario.ts";
-import type { Lockable, Session } from "./session.ts";
-import { banFor, evaluateBranch, openRoom, project, type World } from "./warroom.ts";
+import { champ, type Role } from "./champions.ts";
+import { assertDraft, DRAFT_ORDER, other, seriesOver, stepAt, type Action, type Side } from "./fearless.ts";
+import { teamById } from "./history.ts";
+import { openRoles } from "./policy.ts";
+import { activeGame, BEST_OF, vault, type CurrentGame, type FinishedGame, type PinnedLine, type SeriesState } from "./scenario.ts";
+import { openRoom, project, type World } from "./warroom.ts";
 
-export function playedGame(world: World, from: Scenario, branch: Branch): GameRecord {
-  const { game } = from;
+export type { SeriesState, PinnedLine, CurrentGame, FinishedGame } from "./scenario.ts";
+export { seriesTeamName } from "./scenario.ts";
+
+export interface Assignment {
+  firstSide: Side;
+  firstPick: Side;
+}
+
+export type NewSeriesChoice = Assignment & Pick<SeriesState, "teamA" | "teamB" | "nameA" | "nameB">;
+
+function startGame(teamA: string, teamB: string, number: number, { firstSide, firstPick }: Assignment): CurrentGame {
+  if (![firstSide, firstPick].every((s) => s === "red" || s === "blue")) throw new Error("Select a valid side and first pick");
   return {
-    number: game.number,
-    firstPick: game.firstPick,
-    blueTeam: game.blueTeam,
-    redTeam: game.redTeam,
-    winner: game.us,
-    actions: project(openRoom(world, from), branch).actions,
+    number,
+    blueTeam: firstSide === "blue" ? teamA : teamB,
+    redTeam: firstSide === "red" ? teamA : teamB,
+    firstPick,
+    actions: [],
   };
 }
 
-function substitute(world: World, name: string, role: Role, taken: (n: string) => boolean): string {
-  const natural = champ(name).role;
-  const played = world.played[US][role] ?? {};
-  const options = CHAMPIONS.filter((c) => c.role === natural && !taken(c.name)).map((c) => c.name);
-  const best = options.sort((x, y) => (played[y] ?? 0) - (played[x] ?? 0) || x.localeCompare(y))[0];
-  if (!best) throw new Error(`No legal stand-in for ${name}`);
-  return best;
+export function createNewSeries(options: NewSeriesChoice): SeriesState {
+  const { teamA, teamB } = options;
+  if (teamById(teamA).id === teamById(teamB).id) throw new Error("Choose two different teams");
+  const label = (name = "") => Array.from(name.trim()).slice(0, 32).join("").trimEnd() || undefined;
+  return {
+    teamA, teamB, nameA: label(options.nameA), nameB: label(options.nameB),
+    finishedGames: [], game: startGame(teamA, teamB, 1, options), pinnedLines: [],
+  };
 }
 
-export function continueSeries(world: World, from: Scenario, branch: Branch, template: Scenario): Scenario {
-  const played = playedGame(world, from, branch);
-  const prior = [...template.prior.filter((g) => g.number < played.number), played];
-  const room = openRoom(world, { ...template, prior });
-  const locks = locksBefore(prior, template.game.number);
-  const swaps = new Map<string, string>();
-  const actions: Action[] = [];
-  for (const authored of template.game.actions) {
-    if (legalNow(actions, locks)(authored.champion)) {
-      actions.push({ ...authored });
-      continue;
-    }
-    const champion =
-      authored.kind === "ban"
-        ? banFor(room, actions, authored.side)
-        : (() => {
-            const ranked = predictPick(world.policy, { team: sideTeam(template, authored.side), side: authored.side, patch: PATCH, actions, legal: legalNow(actions, locks) });
-            return (ranked.find((c) => c.role === authored.role) ?? ranked[0]).champion;
-          })();
-    swaps.set(authored.champion, champion);
-    actions.push({ ...authored, champion });
+export function setAssignment(series: SeriesState, assignment: Assignment): SeriesState {
+  const game = activeGame(series);
+  if (game.actions.length || series.pinnedLines.length) throw new Error("Choose sides before drafting or pinning a line");
+  return { ...series, game: startGame(series.teamA, series.teamB, game.number, assignment) };
+}
+
+function withActions(series: SeriesState, actions: readonly Action[]): SeriesState {
+  const game = activeGame(series);
+  assertDraft(actions, game.firstPick, vault(series));
+  return { ...series, game: { ...game, actions } };
+}
+
+export function applyAction(series: SeriesState, input: string | Action, role?: Role): SeriesState {
+  const { actions, firstPick } = activeGame(series);
+  if (actions.length >= DRAFT_ORDER.length) throw new Error("Draft already complete");
+  const step = stepAt(actions.length, firstPick);
+  const champion = typeof input === "string" ? input : input.champion;
+  const action: Action = typeof input === "string" ? { ...step, champion } : { ...input };
+  if (role !== undefined) action.role = role;
+  if (typeof input === "string" && step.kind === "pick" && action.role === undefined) {
+    const c = champ(champion);
+    const open = openRoles(actions, step.side);
+    action.role = [c.role, ...c.flex].find((r) => open.includes(r)) ?? open[0];
   }
-  const opening = new Set(actions.map((a) => a.champion));
-  const branches = template.branches.map((b) => {
-    const chosen: string[] = [];
-    const now = b.now.map(([name, role]): [string, Role] => {
-      const taken = (n: string) => locks.has(n) || opening.has(n) || chosen.includes(n);
-      const pick = taken(name) ? substitute(world, name, role, taken) : name;
-      chosen.push(pick);
-      return [pick, role];
-    });
-    return { ...b, now };
-  });
+  return withActions(series, [...actions, action]);
+}
+
+export function undoAction(series: SeriesState): SeriesState {
+  const game = activeGame(series);
+  return game.actions.length ? withActions(series, game.actions.slice(0, -1)) : series;
+}
+
+export function autoDraftRemaining(series: SeriesState, world: World): SeriesState {
+  return withActions(series, project(openRoom(world, series)).actions);
+}
+
+export { autoDraftRemaining as autoDraftGame };
+
+export function lineLetter(index: number): string {
+  let letter = "";
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) letter = String.fromCharCode(65 + (n - 1) % 26) + letter;
+  return letter;
+}
+
+export function pinLine(series: SeriesState): SeriesState {
+  const { actions } = activeGame(series);
+  const line = { letter: lineLetter(series.pinnedLines.length), actions: actions.map((a) => ({ ...a })) };
+  return { ...series, pinnedLines: [...series.pinnedLines, line] };
+}
+
+export function pinnedLine(series: SeriesState, letter: string): PinnedLine {
+  const line = series.pinnedLines.find((l) => l.letter === letter);
+  if (!line) throw new Error("Unknown pinned line");
+  return line;
+}
+
+export function restoreLine(series: SeriesState, letter: string): SeriesState {
+  return withActions(series, pinnedLine(series, letter).actions);
+}
+
+export function lockGame(series: SeriesState, winnerTeamId: string, next?: Assignment): SeriesState {
+  const game = activeGame(series);
+  if (game.actions.length !== DRAFT_ORDER.length) throw new Error("Complete all 20 draft steps before locking the game");
+  if (winnerTeamId !== series.teamA && winnerTeamId !== series.teamB) throw new Error("Winner must be a team in this series");
+  assertDraft(game.actions, game.firstPick, vault(series));
+  const finished: FinishedGame = {
+    ...game,
+    winner: winnerTeamId === game.blueTeam ? "blue" : "red",
+    ...(series.pinnedLines.length ? { pinnedLines: series.pinnedLines } : {}),
+  };
+  const finishedGames = [...series.finishedGames, finished];
+  const assignment = next ?? { firstSide: game.blueTeam === series.teamA ? "blue" : "red", firstPick: other(finished.winner) };
   return {
-    ...template,
-    prior,
-    game: { ...template.game, actions },
-    ban: swaps.get(template.ban) ?? template.ban,
-    branches,
-    basis: branch.name,
+    ...series,
+    finishedGames,
+    game: seriesOver(finishedGames, BEST_OF) ? null : startGame(series.teamA, series.teamB, game.number + 1, assignment),
+    pinnedLines: [],
   };
 }
 
-export function resolveScenario(world: World, scenarios: readonly Scenario[], session: Session, id: string): Scenario {
-  const i = scenarios.findIndex((s) => s.id === id);
-  const template = scenarios[i];
-  const before = scenarios[i - 1];
-  const locked = before && session.locked.get(before.id);
-  if (!before || !locked) return template;
-  return continueSeries(world, before, before.branches.find((b) => b.id === locked)!, template);
+export function reopenGame(series: SeriesState): SeriesState {
+  const finished = series.finishedGames.at(-1);
+  if (!finished) throw new Error("No finished game to reopen");
+  const { winner, pinnedLines = [], ...game } = finished;
+  return { ...series, finishedGames: series.finishedGames.slice(0, -1), game, pinnedLines };
 }
 
-export const lockableIn = (world: World, scenarios: readonly Scenario[]): Lockable => (session, id, branch) => {
-  const scenario = resolveScenario(world, scenarios, session, id);
-  return evaluateBranch(openRoom(world, scenario), scenario.branches.find((b) => b.id === branch)!).supported;
-};
-
-export function carryBanner(s: Scenario, scenarios: readonly Scenario[]): string | null {
-  const i = scenarios.findIndex((x) => x.id === s.id);
-  if (i <= 0) return null;
-  const from = scenarios[i - 1].game.number;
-  return s.basis
-    ? `Continuing from locked Game ${from} · ${s.basis}`
-    : `Default Game ${s.game.number} preview · lock a Game ${from} line to carry it forward`;
+function starter(): SeriesState {
+  const draft = (s: SeriesState, names: string[]) => names.reduce((state, name) => applyAction(state, name), s);
+  const start = createNewSeries({ teamA: "cirrus", teamB: "halcyon", firstSide: "blue", firstPick: "blue" });
+  const first = draft(start, [
+    "Lynx", "Harrow", "Glint", "Dart", "Psalm", "Tether",
+    "Corvid", "Falcon", "Aether", "Bolt", "Anchorite", "Quarry",
+    "Gloam", "Comet", "Nocta", "Obelisk", "Basalt", "Ember", "Kestrin", "Mender",
+  ]);
+  const second = draft(lockGame(first, start.teamA), [
+    "Harrow", "Prism", "Wraithe", "Mire", "Tether", "Solace",
+    "Iridel", "Sable", "Lance", "Vesper", "Arbalest", "Oriel",
+    "Psalm", "Ironvale", "Quill", "Volley", "Talus", "Morrow", "Cantor", "Tessera",
+  ]);
+  const current = draft(lockGame(second, start.teamB, { firstSide: "red", firstPick: "red" }), [
+    "Thicket", "Gloam", "Glint", "Nocta", "Psalm", "Dart", "Rune", "Dusk", "Ricochet",
+  ]);
+  const a = pinLine(draft(current, ["Harrow", "Strafe"]));
+  const b = pinLine(draft({ ...current, pinnedLines: a.pinnedLines }, ["Ironvale", "Kite"]));
+  return { ...current, pinnedLines: b.pinnedLines };
 }
+
+export const STARTER_SERIES = starter();
