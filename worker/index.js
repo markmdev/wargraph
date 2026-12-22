@@ -100,6 +100,7 @@ const HEAD = [
   '<link rel="stylesheet" href="/fonts/ui.css">',
   '<link rel="stylesheet" href="/fonts/mono.css">',
   '<link rel="stylesheet" href="/scorecard.css">',
+  '<link rel="stylesheet" href="/fold.css">',
 ].join("");
 
 function shell(title, description, body) {
@@ -107,7 +108,7 @@ function shell(title, description, body) {
 }
 
 function loginPage(failed) {
-  const body = `${topbar("verified")}<form class="login" method="post" action="/verified/login">
+  const body = `${topbar(null)}<form class="login" method="post" action="/verified/login">
 <h1>Judges’ scorecard</h1>
 <p class="lede">Enter the access code from the submission to see how WARGRAPH scored on the licensed League of Legends starter pack.</p>
 <label>Access code<input name="code" type="password" autocomplete="current-password" required maxlength="256"></label>
@@ -125,7 +126,7 @@ function notFoundPage(request) {
 }
 
 function unavailablePage(request) {
-  const body = `${topbar("verified")}<main class="notfound">
+  const body = `${topbar(null)}<main class="notfound">
 <h1>Scorecard not ready</h1>
 <p class="lede">You’re signed in, but the judges’ scorecard hasn’t been published here yet. Please try again in a little while.</p>
 <a class="cta" href="/">Back to draft desk</a></main>`;
@@ -145,7 +146,7 @@ function cardHtml(card, lead) {
 }
 
 function receiptsPage(p) {
-  const body = `${topbar("verified")}<main class="rdoc">${scorecardHtml(p.scorecard)}
+  const body = `${topbar(null)}<main class="rdoc">${scorecardHtml(p.scorecard)}
 <section class="card" id="receipts"><h2>Release-floor receipts</h2>
 <p class="note">${esc(p.cohort)}. Fixed cards from one frozen offline run. Counts are 25-wide bands and rates 5-point bands where a cohort is shown. No per-match rows, names or model weights are stored here.</p>
 <div class="receipts">${p.cards.map((c, i) => cardHtml(c, i === 0)).join("")}</div></section>

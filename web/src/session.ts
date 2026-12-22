@@ -1,5 +1,6 @@
 import { decodeLink, encodeLink } from "./link.ts";
-import { STARTER_SERIES, type SeriesState } from "./series.ts";
+import type { SeriesState } from "./scenario.ts";
+import { SHOWCASE_SERIES } from "./showcase.ts";
 
 export interface Session {
   series: SeriesState;
@@ -57,7 +58,7 @@ export function guardStore(open: () => SessionStore): GuardedStore {
   };
 }
 
-export function openSession(series = STARTER_SERIES, line: string | null = null): Session {
+export function openSession(series = SHOWCASE_SERIES, line: string | null = null): Session {
   return { series, line };
 }
 

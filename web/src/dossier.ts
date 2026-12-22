@@ -1,10 +1,12 @@
-import { ROLES, ROLE_LABEL } from "./champions.ts";
+import { ROLES, ROLE_LABEL, type Role } from "./champions.ts";
 import { FLOOR } from "./cohort.ts";
 import { DRAFT_ORDER, other, picksOf } from "./fearless.ts";
 import { DRAGON_CLASSES, goldText } from "./macro.ts";
 import { teamLabel } from "./names.ts";
-import { BEST_OF, score, seriesTeamName, sideTeam } from "./scenario.ts";
-import { lineLabel, bandOf, COMFORT_GAMES, gameLabel, lineCost, lineText, replyBand, type LineEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
+import { RIOT_NOTICE } from "./notice.ts";
+import { BEST_OF, seriesTeamName, sideTeam } from "./scenario.ts";
+import { isShowcase } from "./showcase.ts";
+import { lineLabel, bandOf, COMFORT_GAMES, comfortToday, gameLabel, hasPool, isEntered, offComfort, lineCost, lineText, replyBand, type LineEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
 
 export interface Dossier {
   body: string;
@@ -14,7 +16,7 @@ export interface Dossier {
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const SCRIM = "Needs a scrim";
+const THIN = "Not enough games to compare";
 
 const names = ({ series }: Room) => ({ us: esc(seriesTeamName(series, series.teamA)), them: esc(seriesTeamName(series, series.teamB)) });
 
@@ -26,14 +28,14 @@ export function dragonLabels({ game, series }: Room): Record<string, string> {
 function poolTable(next: PoolColumn, room: Room): string {
   const title = esc(gameLabel(next.game, next.conditional));
   const { us, them } = names(room);
-  const list = (xs: string[]) => (xs.length ? xs.map(esc).join(", ") : "<em>none left</em>");
-  const rows = ROLES.map((r) => `<tr><th>${ROLE_LABEL[r]}</th><td>${list(next.cells[r].us)}</td><td>${list(next.cells[r].them)}</td></tr>`).join("");
+  const list = (r: Role, seat: "us" | "them") => next.cells[r][seat].map(esc).join(", ") || `<em>${isEntered(room, seat, r) ? "none left" : "not entered"}</em>`;
+  const rows = ROLES.map((r) => `<tr><th>${ROLE_LABEL[r]}</th><td>${list(r, "us")}</td><td>${list(r, "them")}</td></tr>`).join("");
   return `<div class="wide"><table class="pools-t"><tr><th>Role</th><th>${title} · ${us}</th><th>${title} · ${them}</th></tr>${rows}</table></div>`;
 }
 
 function goldBlock(e: LineEval, room: Room): string {
-  const g = e.macro.gold;
-  const b = room.baseline.gold;
+  const g = e.macro?.gold;
+  const b = room.record?.baseline.gold;
   if (!g || !b) return "";
   const cells = [6, 10, 14].map((m) => `<td>${goldText(g.median[m])} <small>(${goldText(g.lo[m])} to ${goldText(g.hi[m])})</small></td>`).join("");
   const base = [6, 10, 14].map((m) => `<td>${goldText(b.median[m])}</td>`).join("");
@@ -42,13 +44,14 @@ function goldBlock(e: LineEval, room: Room): string {
 }
 
 function macroBlock(e: LineEval, room: Room): string {
-  if (!e.supported || !e.macro.bands) {
-    return `<p class="refused"><strong>${SCRIM}.</strong> No first-dragon band or gold curve is quoted for this line.</p>`;
-  }
+  const { record } = room;
+  const bands = e.macro?.bands;
+  if (!record || !e.macro) return "";
+  if (!bands) return `<p class="refused"><strong>${THIN}.</strong> First dragon and gold are left out for this line.</p>`;
   const labels = dragonLabels(room);
   const rows = DRAGON_CLASSES.map((k) => {
-    const [lo, hi] = e.macro.bands![k];
-    const [blo, bhi] = room.baseline.bands![k];
+    const [lo, hi] = bands[k];
+    const [blo, bhi] = record.baseline.bands![k];
     return `<tr><th>${esc(labels[k])}</th><td>${lo}–${hi}%</td><td>${blo}–${bhi}%</td></tr>`;
   }).join("");
   return `<p>Who takes the first dragon by 14:00 in similar simulated drafts: <strong>${esc(e.macro.label)}</strong>, ${e.macro.nBand} games from at least ${FLOOR.series} series and ${FLOOR.opponents} opponents.</p>
@@ -56,22 +59,36 @@ function macroBlock(e: LineEval, room: Room): string {
     ${goldBlock(e, room)}`;
 }
 
+function todayText(room: Room, line: LineEval, seat: "us" | "them"): string {
+  if (!hasPool(room, seat)) return "Not entered";
+  const { comfort, picks } = comfortToday(room, line, seat);
+  if (!picks) return "No picks yet";
+  const side = seat === "us" ? room.us : other(room.us);
+  const off = picksOf(line.projection.actions, side).filter((a) => offComfort(room, a) !== null).map((a) => esc(a.champion));
+  return `${comfort} of ${picks}${off.length ? `, outside it: ${off.join(", ")}` : ""}`;
+}
+
 function costBlock(room: Room, chosen: LineEval, other: LineEval): string {
   const cost = lineCost(room, chosen, other);
   const sides = [cost.selected, cost.alternative];
   const { us, them } = names(room);
   const row = (label: string, cell: (c: CostSide) => string) => `<tr><th>${label}</th>${sides.map((c) => `<td>${cell(c)}</td>`).join("")}</tr>`;
+  const todayRow = (team: string, seat: "us" | "them") => row(`Game ${room.game.number} · ${team} comfort picks`, (c) => todayText(room, c.eval, seat));
+  const known = (seat: "us" | "them", text: string) => (hasPool(room, seat) ? text : "Not entered");
   const left = (kept: string[], verb: string, gone: string[]) => `${kept.length} left${gone.length ? `, ${verb} ${gone.map(esc).join(", ")}` : ""}`;
   const next = cost.game === null ? "" : esc(gameLabel(cost.game, cost.conditional));
-  const poolRows = cost.game === null ? "" : row(`${next} · ${us} comfort picks`, (c) => left(c.usLeft, "spends", c.usSpent)) + row(`${next} · ${them} comfort picks`, (c) => left(c.themLeft, "loses", c.themLost));
-  return `<section data-field="cost"><h3>Next-game cost</h3>
+  const poolRows = cost.game === null ? "" : row(`${next} · ${us} comfort picks`, (c) => known("us", left(c.usLeft, "spends", c.usSpent))) + row(`${next} · ${them} comfort picks`, (c) => known("them", left(c.themLeft, "loses", c.themLost)));
+  return `<section data-field="cost"><h3>${cost.game === null ? "Comfort today" : "Next-game cost"}</h3>
     <table><tr><th></th>${sides.map((c) => `<th>${lineLabel(c.eval)}</th>`).join("")}</tr>
-      ${row(`${them} answer`, (c) => c.reply.map((r) => `${esc(r.champion)} ${replyBand(r)}`).join(", "))}
+      ${room.record ? row(`${them} answer`, (c) => c.reply.map((r) => `${esc(r.champion)} ${replyBand(r)}`).join(", ")) : ""}
+      ${todayRow(us, "us")}${cost.game === null ? todayRow(them, "them") : ""}
       ${poolRows}
-      ${row(`${us} first dragon by 14:00`, (c) => (c.dragon ? bandOf(c.dragon) : SCRIM))}
+      ${room.record ? row(`${us} first dragon by 14:00 in similar drafts`, (c) => (c.dragon ? bandOf(c.dragon) : esc(c.eval.refusals[0]))) : ""}
     </table>
-    <p class="note">A comfort pick has ${COMFORT_GAMES}+ games in its role. A line spends the comfort picks it locks that the other line would leave legal.</p></section>`;
+    <p class="note">${meaning(room)}${cost.game === null ? "" : " A line spends the comfort picks it locks that the other line would leave legal."}</p></section>`;
 }
+
+const meaning = (room: Room) => (room.record ? `A comfort pick has ${COMFORT_GAMES}+ games in its role.` : "A comfort pick is in the pool entered for its role.");
 
 export const laterGameNote = (game: number) => `Game ${game + 2} depends on the Game ${game + 1} draft.`;
 
@@ -86,44 +103,57 @@ export function buildDossier(room: Room, chosen: LineEval, others: LineEval[] = 
   const rosters = renamed
     ? `<p class="rosters" data-field="rosters">${seats.map((seat) => esc(seat.roster ? `${seat.name} (${seat.roster} roster)` : seat.name)).join(" vs ")}. The names are labels. Picks and numbers come from the invented rosters.</p>`
     : "";
+  const { record } = room;
   const line = chosen.projection.line;
   const set = chosen.actions.length;
   const their = picksOf(chosen.projection.actions, other(us)).map((a) => `${a.champion} (${ROLE_LABEL[a.role!]})`);
   const alternatives = others
-    .map((o) => `<li><strong>${lineLabel(o)}</strong> · ${esc(lineText(o.projection.line))} — ${o.supported ? `${us} first dragon ${bandOf(o.macro.bands![us])}` : SCRIM.toLowerCase()}</li>`)
+    .map((o) => {
+      const bands = o.macro?.bands;
+      const read = !record ? "" : ` — ${bands ? `${team.us} took first dragon in ${bandOf(bands[us])} of similar drafts` : esc(o.refusals[0])}`;
+      return `<li><strong>${lineLabel(o)}</strong> · ${esc(lineText(o.projection.line)) || "No picks yet"}${read}</li>`;
+    })
     .join("");
   const next = chosen.pools.next;
-  const after = !next ? "" : next.game === BEST_OF
-    ? `Game ${next.game} happens only if the series is tied after Game ${game.number} (${room.world.g5.band} of the ${room.world.g5.nBand} simulated series that reached Game ${game.number}).`
+  const after = !next ? "" : next.game === BEST_OF && record
+    ? `Game ${next.game} happens only if the series is tied after Game ${game.number} (${record.world.g5.band} of the ${record.world.g5.nBand} simulated series that reached Game ${game.number}).`
     : next.conditional ? `Game ${next.game} happens only if neither team has three wins after Game ${game.number}.`
     : `Game ${next.game} will be played. ${laterGameNote(game.number)}`;
+  const known = hasPool(room, "us") || hasPool(room, "them");
+  const today = comfortToday(room, chosen, "us").picks ? `<p>${team.us} comfort picks: ${todayText(room, chosen, "us")}.</p>` : "";
+  const progress = room.picksOnly ? "Entered as picks. Bans weren’t recorded." : set === DRAFT_ORDER.length ? `All ${set} steps set.` : `${set} of ${DRAFT_ORDER.length} steps set${record ? ", the rest projected" : ""}.`;
+  const opponent = record
+    ? `<section><h3>Opponent answer</h3>
+    <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${replyBand(c)}`).join(" · ") || "All opponent picks are in."}</p>
+    <p>Projected ${team.them} Game ${game.number} picks: ${their.map(esc).join(", ")}</p>
+  </section>`
+    : their.length ? `<section><h3>${team.them} picks</h3><p>${their.map(esc).join(", ")}</p></section>` : "";
+  const side = room.picksOnly ? "" : ` ${game.firstPick === "blue" ? "Blue" : "Red"} side picks first.`;
   const body = `
 <article class="dossier-doc">
   <header>
     <div class="kicker">WARGRAPH prep dossier</div>
     <h2>${team.us} vs ${team.them}</h2>
     ${rosters}
-    <div class="meta">Game ${game.number} of a Fearless best-of-five, series ${score(series).join("–")}. ${team.us} on ${us} side, ${game.firstPick} picks first.</div>
+    <div class="meta">Game ${game.number} of a Fearless best-of-five, series ${room.tally.join("–")}. ${team.us} on ${us} side.${side}</div>
   </header>
   <section><h3>${lineLabel(chosen)}</h3>
-    <p class="line" data-field="line">${esc(lineText(line))}</p>
-    <p>${line.map(([n, r]) => `${ROLE_LABEL[r]} ${esc(n)}`).join(" · ")}</p>
-    <p class="note">${set === DRAFT_ORDER.length ? `All ${set} steps set.` : `${set} of ${DRAFT_ORDER.length} steps set, the rest projected.`}</p>
+    ${line.length ? `<p class="line" data-field="line">${esc(lineText(line))}</p>
+    <p>${line.map(([n, r]) => `${ROLE_LABEL[r]} ${esc(n)}`).join(" · ")}</p>` : ""}
+    ${today}
+    <p class="note">${progress}</p>
   </section>
-  <section><h3>Opponent answer</h3>
-    <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${replyBand(c)}`).join(" · ") || "All opponent picks are in."}</p>
-    <p>Projected ${team.them} Game ${game.number} picks: ${their.map(esc).join(", ")}</p>
-  </section>
+  ${opponent}
   ${others.length ? costBlock(room, chosen, others[0]) : ""}
   ${alternatives ? `<section><h3>Alternatives</h3><ul data-field="alternatives">${alternatives}</ul></section>` : ""}
-  <section data-field="pools"><h3>Comfort picks left by role</h3>
+  <section data-field="pools"><h3>${known ? "Comfort picks left by role" : "Next game"}</h3>
     <p>Fearless locks every pick for both teams. Bans expire after each game. ${after}</p>
-    ${next ? poolTable(next, room) : ""}
+    ${next && known ? poolTable(next, room) : ""}
   </section>
-  <section><h3>First dragon and gold at 14:00</h3>${macroBlock(chosen, room)}</section>
-  ${refusals.length ? `<section><h3>${SCRIM}</h3><ul data-field="refusals">${refusals.map((r) => `<li>${esc(r)}. <small>${causes.get(r)!.join(", ")}</small></li>`).join("")}</ul></section>` : ""}
+  ${record ? `<section><h3>First dragon and gold at 14:00</h3>${macroBlock(chosen, room)}</section>` : ""}
+  ${refusals.length ? `<section><h3>${THIN}</h3><ul data-field="refusals">${refusals.map((r) => `<li>${esc(r)}. <small>${causes.get(r)!.join(", ")}</small></li>`).join("")}</ul></section>` : ""}
   ${room.locks.size ? `<section><h3>Fearless vault · ${room.locks.size} picks</h3><p>${[...room.locks].map(esc).join(", ")}</p></section>` : ""}
-  <footer>Invented ${renamed ? "rosters" : "teams"}, champions and games. The figures describe similar simulated drafts; they are not a prediction or a causal effect.</footer>
+  <footer>${record ? `Invented ${renamed ? "rosters" : "teams"}, champions and games. The figures describe similar simulated drafts; they are not a prediction or a causal effect.` : `${isShowcase(series) ? "Example series. The pools, picks and results are made up." : "Teams, pools and results as entered by the coach."} ${RIOT_NOTICE}`}</footer>
 </article>`;
   const document = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WARGRAPH series prep · Game ${game.number}</title><style>${PRINT_CSS}</style></head><body>${body}</body></html>`;
   return { body, document, filename: `wargraph-series-prep-g${game.number}-${chosen.letter ?? "draft"}.html`, refusals };

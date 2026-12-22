@@ -52,7 +52,7 @@ export async function measure(config) {
   const page = document.scrollingElement;
   const limit = Math.min(innerWidth, width);
   if (page.scrollWidth > limit) errors.add(`Page is ${page.scrollWidth - limit}px too wide`);
-  const root = document.querySelector(":modal") ?? document.body;
+  const root = document.querySelector(":modal, :popover-open") ?? document.body;
   const controls = [...root.querySelectorAll([
     "a[href]", "button", "input", "select", "textarea", "summary", "[contenteditable=true]", "[tabindex]",
     "[role=button]", "[role=link]", "[role=radio]", "[role=checkbox]", "[role=tab]", "[role=menuitem]",
@@ -60,7 +60,7 @@ export async function measure(config) {
 
   const targets = new Set(controls);
   for (const label of root.querySelectorAll("label")) {
-    if (label.control?.matches(":enabled") && !visible(label.control) && visible(label)) targets.add(label);
+    if (label.control?.matches(":enabled") && !label.closest("[inert]") && !visible(label.control) && visible(label)) targets.add(label);
   }
 
   const center = (r) => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);

@@ -173,12 +173,12 @@ export function verdictLine(d: Scorecard): string {
 const ENGINE_NOTE =
   "The judged engine is the offline Python pipeline: a frozen Fearless legality referee, a six-feature conditional-logit opponent policy and a three-class First Dragon model, fitted before the holdout was scored. The draft desk on the home page is a separate interactive synthetic implementation. It shares the Fearless legality rules and the prep workflow, but its pick and dragon numbers come from separately fitted synthetic parameters, not from these models.";
 
-export function topbar(current: "results" | "verified" | null): string {
+export function topbar(current: "results" | null): string {
   const link = (href: string, text: string, on: boolean) => `<a href="${href}"${on ? ' aria-current="page"' : ""}>${text}</a>`;
-  return `<header class="rtop"><a class="brand" href="/" aria-label="WARGRAPH draft desk">${MARK}<span>WARGRAPH</span></a><nav aria-label="Pages">${link("/", "Draft desk", false)}${link("/results", "Backtest", current === "results")}${link("/verified", "Judges", current === "verified")}</nav></header>`;
+  return `<header class="rtop"><a class="brand" href="/" aria-label="WARGRAPH draft desk">${MARK}<span>WARGRAPH</span></a><nav aria-label="Pages">${link("/", "Draft desk", false)}${link("/results", "Backtest", current === "results")}</nav></header>`;
 }
 
-const SUBTITLE = "This page tests the draft pipeline on synthetic Fearless best-of-five series it never trained on. The scorecard for the licensed starter pack is on the Judges page.";
+const SUBTITLE = "This page tests the draft pipeline on synthetic Fearless best-of-five series it never trained on. The scorecard for the licensed starter pack is behind the judges’ sign-in.";
 
 function floorCheck(d: Scorecard): string {
   const arms = Object.entries(d.coach_fork.arms);
@@ -192,7 +192,14 @@ function floorCheck(d: Scorecard): string {
   return `${result}<ul class="plain">${checks.map((k) => `<li>${esc(FLOOR_LABEL[k])}</li>`).join("")}</ul>`;
 }
 
-export function scorecardHtml(d: Scorecard): string {
+function section(id: string, title: string, result: string, open: boolean, body: string): string {
+  return `
+    <details class="card" id="${id}"${open ? " open" : ""}>
+      <summary><h2>${title}</h2><span>${result}</span></summary>${body}
+    </details>`;
+}
+
+export function scorecardHtml(d: Scorecard, reproduce = ""): string {
   const real = d.provenance === "real_pack";
   const pol = d.policy.holdout;
   const pro = d.policy.promotion;
@@ -231,10 +238,12 @@ export function scorecardHtml(d: Scorecard): string {
       <p class="summary" data-testid="verdict"><b>${esc(gateLine(gates, "model and data checks"))}</b>${d.gates.every((g) => g.pass) ? " The pipeline recovered the planted signal and refused every planted corruption." : ""}</p>
       <div class="kpis">${kpis}</div>
     </section>`;
-  return `${hero}
+  const missedGates = gates.some((g) => !g.pass);
+  const floorMissed = !d.coach_fork.mutually_exclusive || Object.values(d.coach_fork.arms).some((arm) => Object.values(arm).some((ok) => !ok));
+  const fold = (id: string, title: string, result: string, body: string, missed = false) => section(id, title, result, real || missed, body);
+  return `${hero}${reproduce}
 
-    <section class="card" id="split">
-      <h2>Temporal holdout</h2>
+${fold("split", "Temporal holdout", `${split.holdout} series held out`, `
       <div class="splitbar" role="img" aria-label="Series split">
         <span class="s-train" style="flex:${split.train}"><b>${split.train}</b> train · ${d.split.train_season}</span>
         <span class="s-dev" style="flex:${Math.max(split.dev, 80)}"><b>${split.dev}</b> dev</span>
@@ -248,11 +257,7 @@ export function scorecardHtml(d: Scorecard): string {
         <div><dt>Promotion</dt><dd>${esc(d.split.promotion)}</dd></div>${real ? `
         <div><dt>Freeze hash</dt><dd><code>${esc(d.freeze_hash)}</code> · held-out labels cannot move it</dd></div>
         <div><dt>Selection hash</dt><dd><code>${esc(d.selection_hash)}</code></dd></div>` : ""}
-      </dl>
-    </section>
-
-    <section class="card" id="policy">
-      <h2>Opponent's next pick, Top-5 accuracy</h2>
+      </dl>`)}${fold("policy", "Opponent's next pick, Top-5 accuracy", `${pct(pol.top5.model)} against ${pct(pol.top5[pol.better_baseline as "opponent_patch"])}`, `
       ${bars(
         [
           { label: "Offline policy model", value: pol.top5.model, hot: true },
@@ -269,11 +274,7 @@ export function scorecardHtml(d: Scorecard): string {
           <tr class="ood"><td>Promotion · OOD</td><td>${int(pro.pick_steps)} · ${pro.series}</td><td>${pct(pro.top5.model)}</td><td>${pct(pro.top5[pro.better_baseline as "opponent_patch"])}</td><td>${pp(pro.lift)} <small>${ppci(pro.ci95)}</small></td></tr>
         </tbody>
       </table>
-      <p class="note">Every method chooses from the same legal champions at every step: the full roster minus Fearless locks and everything already picked or banned. Each series weighs the same after averaging its pick steps. Intervals come from ${int(pol.draws)} paired series-bootstrap draws.</p>
-    </section>
-
-    <section class="card" id="macro">
-      <h2>First Dragon by 14:00, multiclass Brier</h2>
+      <p class="note">Every method chooses from the same legal champions at every step: the full roster minus Fearless locks and everything already picked or banned. Each series weighs the same after averaging its pick steps. Intervals come from ${int(pol.draws)} paired series-bootstrap draws.</p>`)}${fold("macro", "First Dragon by 14:00, multiclass Brier", `${num(mac.brier_model, 4)} against ${num(mac.brier_baseline, 4)}`, `
       <table>
         <thead><tr><th>Slice</th><th>Games · series</th><th>Baseline</th><th>Draft model</th><th>Reduction · 95% CI</th></tr></thead>
         <tbody>
@@ -282,39 +283,23 @@ export function scorecardHtml(d: Scorecard): string {
         </tbody>
       </table>
       ${promoMiss}
-      <p class="note">Brier is the sum of squared errors over blue, red and neither, averaged over games. Baseline: league/patch class prior, Elo frozen at the cutoff and each team's out-of-fold take and neither rates. The model adds three completed-draft features. Holdout class share: blue ${pct(mac.class_share.blue, 1)}, red ${pct(mac.class_share.red, 1)}, neither ${pct(mac.class_share.neither, 1)} — ${neither}</p>
-    </section>
-
-    <section class="card" id="depth">
-      <h2>Series depth on the holdout</h2>
+      <p class="note">Brier is the sum of squared errors over blue, red and neither, averaged over games. Baseline: league/patch class prior, Elo frozen at the cutoff and each team's out-of-fold take and neither rates. The model adds three completed-draft features. Holdout class share: blue ${pct(mac.class_share.blue, 1)}, red ${pct(mac.class_share.red, 1)}, neither ${pct(mac.class_share.neither, 1)} — ${neither}</p>`, mpro.delta < 0)}${fold("depth", "Series depth on the holdout", `${depth[3]} reached Game 4, ${depth[4]} reached Game 5`, `
       ${bars(
         depth.map((n, i) => ({ label: `Reached Game ${i + 1}`, value: n, hot: (i === 3 && n < d.bo5_depth.bar_g4) || (i === 4 && n < d.bo5_depth.bar_g5), note: i === 3 ? `bar ${d.bo5_depth.bar_g4}` : i === 4 ? `bar ${d.bo5_depth.bar_g5}` : undefined })),
         depth[0],
         (x) => int(x),
       )}
-      <p class="note">${depth[3]} held-out contiguous scored series reached Game 4 (bar: ${d.bo5_depth.bar_g4}); ${depth[4]} reached Game 5 (bar: ${d.bo5_depth.bar_g5}). These are counted from ${real ? "observed" : "generated"} game records, not extrapolated: actual game numbers on clean, scored holdout games, and not a count of every deep series in the pack. Late-series prep on the home page is a modeled scenario on invented teams, never a claim about these series.</p>
-    </section>
-
-    <section class="card" id="gold">
-      <h2>14-minute earned gold</h2>
+      <p class="note">${depth[3]} held-out contiguous scored series reached Game 4 (bar: ${d.bo5_depth.bar_g4}); ${depth[4]} reached Game 5 (bar: ${d.bo5_depth.bar_g5}). These are counted from ${real ? "observed" : "generated"} game records, not extrapolated: actual game numbers on clean, scored holdout games, and not a count of every deep series in the pack. Late-series prep on the home page is a modeled scenario on invented teams, never a claim about these series.</p>`)}${fold("gold", "14-minute earned gold", `${pct(d.gold_14m.fresh_same_clock_rate, 0)} of held-out games`, `
       <div class="bigstat"><b>${pct(d.gold_14m.fresh_same_clock_rate, 0)}</b><span>${int(d.gold_14m.fresh)} of ${int(d.gold_14m.eligible)} held-out games have a fresh (≤ 30 s), same-clock observation for both teams at 14:00</span></div>
       <dl class="facts">
         <div><dt>Measure</dt><dd>${real ? `<code>${esc(d.gold_14m.field)}</code> · ` : ""}Cumulative earned gold, checked to only ever rise. Never wallet gold.</dd></div>
         <div><dt>Bar</dt><dd>≥ ${pct(d.gold_14m.threshold, 0)} or the curve is omitted · ${esc(d.gold_14m.status)}</dd></div>
         <div><dt>Scope</dt><dd>Coverage only. The pipeline computes no gold differential; the home page's gold curve is synthetic.</dd></div>
-      </dl>
-    </section>
-
-    <section class="card" id="gates">
-      <h2>Pre-registered checks</h2>
+      </dl>`)}${fold("gates", "Pre-registered checks", checksLine(gates), `
       <table class="gates">
         <thead><tr><th>Check</th><th>Result</th><th>Bar</th><th></th></tr></thead>
         <tbody>${gates.map((g) => `<tr class="${g.pass ? "" : "fail"}"><td>${esc(g.label)}</td><td>${gateValue(g.id, g.value)}</td><td>${gateBar(g.id, g.threshold)}</td><td>${g.pass ? "" : `<span class="pill no">Missed</span>`}</td></tr>`).join("")}</tbody>
-      </table>
-    </section>
-
-    <section class="card" id="ingest">
-      <h2>Ingest and corruption refusals</h2>
+      </table>`, missedGates)}${fold("ingest", "Ingest and corruption refusals", `${d.fixtures.passed} of ${d.fixtures.total} corruption checks passed`, `
       <dl class="facts">
         <div><dt>Finished games</dt><dd>${int(d.ingest.candidate_finished_games)} · ${int(d.ingest.canonical_drafts)} canonical drafts (${pct(d.ingest.canonical_draft_rate, 2)}) · ${int(d.ingest.roster_verified_drafts)} roster-verified</dd></div>
         <div><dt>Rejected drafts</dt><dd>${Object.entries(d.ingest.draft_rejections).map(([k, v]) => `${esc(k.replace(/_/g, " "))} ${v}`).join(" · ")}</dd></div>
@@ -322,11 +307,7 @@ export function scorecardHtml(d: Scorecard): string {
         <div><dt>Run</dt><dd>${d.ingest.wall_seconds} s · ${d.ingest.peak_rss_gib} GiB peak memory · ${d.ingest.disk_gib} GiB added disk</dd></div>` : ""}
       </dl>
       <p class="summary">${d.fixtures.passed} of ${d.fixtures.total} corruption fixtures behaved as required.</p>
-      <ul class="plain two-up">${d.fixtures.cases.map((c) => `<li>${esc(FIXTURES[c] ?? c)}</li>`).join("")}</ul>
-    </section>
-
-    <section class="card" id="floor">
-      <h2>${real ? "GRID data release floor" : "Release floor"}</h2>
+      <ul class="plain two-up">${d.fixtures.cases.map((c) => `<li>${esc(FIXTURES[c] ?? c)}</li>`).join("")}</ul>`, d.fixtures.passed < d.fixtures.total)}${fold("floor", `${real ? "GRID data release floor" : "Release floor"}`, floorMissed ? "A check failed" : "All checks clear", `
       <p class="note">Every number here is an aggregate over the whole holdout. The one coach-facing comparison (blue tempo edge vs red tempo edge, First Dragon by 14:00) is shown to judges only, as 25-wide game bands and 5-point rate bands, and only if both arms clear every check below.</p>
       ${floorCheck(d)}
       <ul class="rules">
@@ -335,17 +316,12 @@ export function scorecardHtml(d: Scorecard): string {
         <li>The public draft desk runs on invented teams and separately fitted synthetic parameters. Zero GRID-trained weights ship to the browser.</li>
         <li>Exact late-series receipts exist only on your own machine: <code>uv --directory engine run --offline wargraph local --pack &lt;path&gt;</code>, loopback only.</li>
         <li>Rounding is not differential privacy. These are engineering floors, not licence terms.</li>
-      </ul>
-    </section>
-
-    <section class="card" id="method">
-      <h2>Method and limits</h2>${real ? "" : `
+      </ul>`, floorMissed)}${fold("method", "Method and limits", "How each model works and what it can’t say", `${real ? "" : `
       <p class="note">${esc(ENGINE_NOTE)}</p>`}
       <div class="cols">
         <div><h3>Opponent policy</h3><p>A six-feature conditional logit fitted on dev picks with tables from ${d.split.train_season}: both baseline log-probabilities, roster need from each player's champion pool, same-team pairing and counter-pairing against picks already shown. No roles assumed, no future bans or picks. Compared against the better of two shrunk frequency baselines tuned on dev.</p></div>
         <div><h3>First Dragon model</h3><p>Three-class multinomial logistic. Champion and team effects are out-of-fold on pre-cutoff data and frozen for the holdout. The label is the side of the first unreversed dragon at game clock ≤ 14:00, with neither as its own class. Atakhan is never assumed.</p></div>
         <div><h3>Limits</h3><p>A draft does not cause a dragon or a gold swing because an estimate moved. Cohorts are descriptive. Promotion is out of distribution and reported, not gated. First Selection holder is unknown for ${d.first_selection_unknown} held-out games — a Game 1 has no earlier loser to hand it to — and those stay unknown.</p></div>
-      </div>
-    </section>
+      </div>`)}
   `;
 }

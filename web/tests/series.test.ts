@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHAMPIONS, ROLES, ROLE_LABEL, type Role } from "../src/champions.ts";
+import { CHAMPIONS, EXAMPLE, ROLES, ROLE_LABEL, type Role } from "../src/champions.ts";
 import { buildDossier, dragonLabels } from "../src/dossier.ts";
 import { checkDraft, checkSeries, legalNow, other, stepAt, type Action } from "../src/fearless.ts";
 import { CURRENT_PATCH, TEAMS, teamById } from "../src/history.ts";
@@ -29,7 +29,7 @@ test("starter opens the original tied Game 3, nine steps in with both previous r
   assert.equal(g.actions.map((a) => a.champion).join(" "), "Thicket Gloam Glint Nocta Psalm Dart Rune Dusk Ricochet");
   assert.deepEqual([...vault(starter)], "Corvid Falcon Aether Bolt Anchorite Quarry Basalt Ember Kestrin Mender Iridel Sable Lance Vesper Arbalest Oriel Talus Morrow Cantor Tessera".split(" "));
   assert.deepEqual(starter.pinnedLines.map((l) => l.letter), ["A", "B"]);
-  assert.equal(checkSeries(starter.finishedGames, 5).legal, true);
+  assert.equal(checkSeries(starter.finishedGames, 5, EXAMPLE).legal, true);
 });
 
 test("all ordered team pairs can sit on either side with either side drafting first", () => {
@@ -47,7 +47,7 @@ test("all ordered team pairs can sit on either side with either side drafting fi
     }
     const s = createNewSeries({ teamA: a.id, teamB: b.id, firstSide: "blue", firstPick: "red" });
     const e = evaluate(s);
-    assert.deepEqual(checkDraft(e.projection.actions, "red", new Set()).reasons, []);
+    assert.deepEqual(checkDraft(e.projection.actions, "red", new Set(), EXAMPLE).reasons, []);
     assert.deepEqual(e.pools.now.cells.MID, { us: world.pools[a.id].MID, them: world.pools[b.id].MID });
   }
 });
@@ -77,7 +77,7 @@ test("each prefix from 0 through 20 keeps its exact actions and recomputes the n
       const { actions, response, responseStep } = e.projection;
       assert.equal(actions.length, 20);
       assert.deepEqual(actions.slice(0, n), g.actions);
-      assert.deepEqual(checkDraft(actions, firstPick, new Set()).reasons, []);
+      assert.deepEqual(checkDraft(actions, firstPick, new Set(), EXAMPLE).reasons, []);
       assert.deepEqual(activeGame(autoDraftRemaining(s, world)).actions, actions);
       const i = actions.findIndex((a, j) => j >= n && a.side === "blue" && a.kind === "pick");
       if (i < 0) {
@@ -85,7 +85,7 @@ test("each prefix from 0 through 20 keeps its exact actions and recomputes the n
       } else {
         assert.equal(responseStep, i);
         const before = actions.slice(0, i);
-        const ranked = predictPick(world.policy, { team: s.teamB, side: "blue", patch: CURRENT_PATCH, actions: before, legal: legalNow(before, new Set()) });
+        const ranked = predictPick(world.policy, { team: s.teamB, side: "blue", patch: CURRENT_PATCH, actions: before, legal: legalNow(before, new Set(), EXAMPLE) });
         assert.deepEqual(response.map((a) => a.champion), ranked.slice(0, 5).map((a) => a.champion));
         for (const c of response) {
           assert.ok(!before.some((a) => a.champion === c.champion || (a.side === "blue" && a.role === c.role)));
@@ -131,7 +131,7 @@ test("reject unknown, duplicate, banned, already picked, locked, out-of-turn and
   assert.throws(() => applyAction(fresh(), "Strafe", "BOT"), /ban cannot/);
   const complete = autoDraftGame(starter, world);
   assert.throws(() => applyAction(complete, "Vigil"), /complete/);
-  assert.ok(!CHAMPIONS.some((c) => legalNow(activeGame(complete).actions, vault(complete))(c.name)));
+  assert.ok(!CHAMPIONS.some((c) => legalNow(activeGame(complete).actions, vault(complete), EXAMPLE)(c.name)));
   assert.deepEqual(starter, before);
 });
 
@@ -166,7 +166,7 @@ test("complete games carry ten picks, no bans, through a 3–2 result with indep
     const game = s.finishedGames.at(-1)!;
     assert.equal(sideTeam(game, game.winner).id, winner);
     assert.deepEqual(game.actions, actions);
-    assert.deepEqual(checkSeries(s.finishedGames, 5).reasons, []);
+    assert.deepEqual(checkSeries(s.finishedGames, 5, EXAMPLE).reasons, []);
     for (const name of picks(actions)) gone.add(name);
     assert.deepEqual(vault(s), gone);
     if (i < 5) {
@@ -329,10 +329,10 @@ test("a rare pick in a common cohort withholds all macro numbers even on the opp
   const thin = applyAction(undoAction(common), "Tether");
   assert.ok((world.played[starter.teamB].SUP.Tether ?? 0) < COMFORT_GAMES);
   const unsupported = evaluate(thin);
-  assert.equal(unsupported.macro.floor.pass, true);
+  assert.equal(unsupported.macro?.floor.pass, true);
   assert.equal(unsupported.supported, false);
-  assert.deepEqual([unsupported.macro.rates, unsupported.macro.bands, unsupported.macro.gold], [null, null, null]);
-  assert.match(unsupported.refusals.join(" "), /Halcyon Forge.*Tether in support/);
+  assert.deepEqual([unsupported.macro?.rates, unsupported.macro?.bands, unsupported.macro?.gold], [null, null, null]);
+  assert.match(unsupported.refusals.join(" "), /Only \d+ Halcyon Forge games? on Tether|No Halcyon Forge games on Tether/);
   const cost = lineCost(roomFor(thin), unsupported, evaluate(common));
   assert.deepEqual([cost.selected.dragon, cost.delta.firstDragonPP, cost.delta.gold14], [null, null, null]);
   assert.ok(cost.selected.themLeft.length > 0);
@@ -345,12 +345,12 @@ test("a sparse role pairing cannot be endorsed but its actual picks can still be
   const line = s.pinnedLines.at(-1)!;
   const e = evaluateLine(room, line);
   assert.equal(e.supported, false);
-  assert.equal(e.macro.floor.pass, false);
-  assert.deepEqual([e.macro.rates, e.macro.bands, e.macro.gold], [null, null, null]);
-  assert.match(e.refusals.join(" "), /Cirrus Vanguard.*Lantern in jungle/);
+  assert.equal(e.macro?.floor.pass, false);
+  assert.deepEqual([e.macro?.rates, e.macro?.bands, e.macro?.gold], [null, null, null]);
+  assert.match(e.refusals.join(" "), /No games on Lantern in jungle/);
   assert.ok(vault(lockGame(autoDraftRemaining(s, world), s.teamA)).has("Lantern"));
   const dossier = buildDossier(room, e);
-  assert.match(dossier.body, /Needs a scrim/);
+  assert.match(dossier.body, /Not enough games to compare/);
   assert.doesNotMatch(dossier.body, /This cohort|earned gold difference/);
   for (const reason of e.refusals) assert.ok(dossier.body.includes(reason));
 });
@@ -361,7 +361,7 @@ test("top five answers with sparse samples carry no percentage, including on the
   assert.equal(e.projection.responseStep, 19);
   const thin = e.projection.response.filter((answer) => answer.p === null);
   assert.ok(thin.length > 0);
-  assert.ok(thin.every((answer) => replyBand(answer) === "Needs a scrim"));
+  assert.ok(thin.every((answer) => /^(No games|Only 1 game|Only \d games)$/.test(replyBand(answer))));
   assert.ok(e.projection.response.some((answer) => replyBand(answer).includes("%")));
   assert.deepEqual(evaluate(autoDraftGame(s, world)).projection.response, []);
 });

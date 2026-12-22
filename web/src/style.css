@@ -57,7 +57,7 @@ button:disabled {
 
 button:focus-visible,
 a:focus-visible,
-label:has(input:focus-visible) {
+label:has(input[type="radio"]:focus-visible) {
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }
@@ -175,6 +175,10 @@ h2 {
   stroke-width: 3;
 }
 
+.start-own {
+  flex: none;
+}
+
 .brand-word {
   font: 700 var(--fs-head)/1 var(--display);
   letter-spacing: 0.06em;
@@ -202,6 +206,13 @@ h2 {
 .series-btn .icon {
   width: 16px;
   height: 16px;
+  color: var(--text-3);
+}
+
+.series-now small {
+  margin-right: 8px;
+  font-size: var(--fs-caption);
+  font-weight: 500;
   color: var(--text-3);
 }
 
@@ -263,6 +274,13 @@ h2 {
 
 .menu-teams {
   font-weight: 650;
+}
+
+.series-menu hr {
+  height: 1px;
+  margin: 6px 0;
+  border: 0;
+  background: var(--line-2);
 }
 
 .menu-note {
@@ -438,10 +456,19 @@ button.pip:active {
   gap: 4px 16px;
   flex: none;
   min-height: 32px;
-  padding: 0 12px 0 20px;
+  padding: 5px 12px 5px 20px;
   border-top: 1px solid var(--line);
-  font-size: var(--fs-caption);
+  font-size: var(--fs-micro);
+  line-height: 1.35;
   color: var(--text-3);
+}
+
+.provenance p {
+  max-width: 1160px;
+}
+
+.source {
+  color: var(--text-2);
 }
 
 .provenance nav {
@@ -522,6 +549,11 @@ dialog::backdrop {
     grid-area: 1 / 1;
     min-height: 44px;
   }
+  .start-own {
+    grid-area: 1 / 2;
+    justify-self: end;
+    align-self: center;
+  }
   .series-btn {
     grid-area: 2 / 1 / auto / -1;
     justify-content: space-between;
@@ -576,7 +608,10 @@ dialog::backdrop {
   }
   .provenance {
     flex-wrap: wrap;
-    padding: 10px 4px 96px 12px;
+    padding: 10px 4px 148px 12px;
+  }
+  .provenance nav {
+    margin-left: -8px;
   }
   .provenance a {
     min-height: 44px;

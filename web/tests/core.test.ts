@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHAMPIONS, ROLES, champ } from "../src/champions.ts";
+import { CHAMPIONS, EXAMPLE, ROLES, champ } from "../src/champions.ts";
 import { bucketCount, floorCheck, type Unit } from "../src/cohort.ts";
 import { checkDraft, checkSeries, DRAFT_ORDER, locksBefore, stepSide, type Action, type GameRecord, type Side } from "../src/fearless.ts";
 import { STARTER_SERIES, autoDraftRemaining, lockGame, restoreLine } from "../src/series.ts";
@@ -37,7 +37,7 @@ test("prior picks from both teams lock for later games", () => {
   assert.ok(picks.every((p) => locks.has(p)));
   assert.ok(g1.actions.some((a) => a.kind === "pick" && a.side === "blue") && g1.actions.some((a) => a.kind === "pick" && a.side === "red"));
   const reuse = [...pool.slice(20, 26), picks[7], ...pool.slice(27, 40)];
-  const v = checkDraft(draft("blue", reuse), "blue", locks);
+  const v = checkDraft(draft("blue", reuse), "blue", locks, EXAMPLE);
   assert.equal(v.legal, false);
   assert.match(v.reasons.join(), new RegExp(`${picks[7]} is Fearless-locked`));
 });
@@ -48,7 +48,7 @@ test("current-game bans never carry into the next game", () => {
   const locks = locksBefore([g1], 2);
   assert.ok(bans.every((b) => !locks.has(b)));
   const g2names = [...bans.slice(0, 6).map((_, i) => pool[20 + i]), bans[0], ...pool.slice(27, 40)];
-  assert.equal(checkDraft(draft("blue", g2names), "blue", locks).legal, true);
+  assert.equal(checkDraft(draft("blue", g2names), "blue", locks, EXAMPLE).legal, true);
 });
 
 test("an in-game ban leaves the current pool and returns to the next pool for every starter line", () => {
@@ -64,7 +64,7 @@ test("an in-game ban leaves the current pool and returns to the next pool for ev
 test("a champion used twice in one game is refused", () => {
   const names = pool.slice(0, 20);
   names[9] = names[2];
-  const v = checkDraft(draft("blue", names), "blue", new Set());
+  const v = checkDraft(draft("blue", names), "blue", new Set(), EXAMPLE);
   assert.equal(v.legal, false);
   assert.match(v.reasons.join(), /already used in this game/);
 });
@@ -72,9 +72,9 @@ test("a champion used twice in one game is refused", () => {
 test("swapped draft actions break the versioned order", () => {
   const actions = draft("red", pool.slice(0, 20));
   [actions[5], actions[6]] = [actions[6], actions[5]];
-  assert.equal(checkDraft(actions, "red", new Set()).legal, false);
+  assert.equal(checkDraft(actions, "red", new Set(), EXAMPLE).legal, false);
   const extra: Action[] = [...draft("red", pool.slice(0, 20)), { kind: "pick", side: "red", champion: pool[20], role: "MID" }];
-  assert.equal(checkDraft(extra, "red", new Set()).legal, false);
+  assert.equal(checkDraft(extra, "red", new Set(), EXAMPLE).legal, false);
 });
 
 test("a Bo5 stops at three wins", () => {
@@ -84,10 +84,10 @@ test("a Bo5 stops at three wins", () => {
     const names = [...bans.slice(0, 6), ...picks.slice(0, 6), ...bans.slice(6, 10), ...picks.slice(6, 10)];
     return game(n, names, "blue");
   });
-  const v = checkSeries(fresh, 5);
+  const v = checkSeries(fresh, 5, EXAMPLE);
   assert.equal(v.legal, false);
   assert.match(v.reasons.join(), /Game 4 is after the series was already decided/);
-  assert.equal(checkSeries(fresh.slice(0, 3), 5).legal, true);
+  assert.equal(checkSeries(fresh.slice(0, 3), 5, EXAMPLE).legal, true);
 });
 
 test("a remade lobby is discarded and locks nothing", () => {
@@ -100,11 +100,11 @@ test("a remade lobby is discarded and locks nothing", () => {
 
 test("the complete history and the active game share the same draft order and role rules", () => {
   for (const { actions, firstPick } of world.history.games) {
-    assert.deepEqual(checkDraft(actions, firstPick, new Set()).reasons, []);
+    assert.deepEqual(checkDraft(actions, firstPick, new Set(), EXAMPLE).reasons, []);
   }
-  assert.deepEqual(checkSeries(S4.finishedGames, 5).reasons, []);
+  assert.deepEqual(checkSeries(S4.finishedGames, 5, EXAMPLE).reasons, []);
   assert.equal(locksBefore(S4.finishedGames, 4).size, 30);
-  assert.equal(checkDraft(G3.actions, G3.firstPick, room3.locks).legal, true);
+  assert.equal(checkDraft(G3.actions, G3.firstPick, room3.locks, EXAMPLE).legal, true);
 });
 
 test("Game 5 is only ever conditional, and Game 4 is guaranteed only at 1–1", () => {

@@ -21,8 +21,13 @@ export const TEAMS: readonly Team[] = [
   { id: "northgate", name: "Northgate", tag: "NG" },
 ];
 
+export const OWN_TEAMS: readonly Team[] = [
+  { id: "yours", name: "Your team", tag: "YOU" },
+  { id: "theirs", name: "Opponent", tag: "OPP" },
+];
+
 export function teamById(id: string): Team {
-  const team = TEAMS.find((t) => t.id === id);
+  const team = [...TEAMS, ...OWN_TEAMS].find((t) => t.id === id);
   if (!team) throw new Error("Unknown team");
   return team;
 }

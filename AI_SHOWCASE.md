@@ -119,7 +119,7 @@ The real backtest ran once, offline, against gates written before any code. The 
 ## 3. Guardrails every agent worked under
 
 - Licensed match data never enters the repo or any AI context. Agents build and test on an invented synthetic pack with the same schema. The real run happens offline. It prints only an allowlisted aggregate summary, which is scanned for canaries: IDs, names, timestamps and their hashes.
-- The public site runs only on synthetic teams, champions and parameters.
+- The public site never holds real match data, players or model parameters. The synthetic example is invented. The opening example and a coach's own series use Riot's public champion list with made-up or coach-entered pools and results, so they show no odds.
 - Every UI claim is checked in a real browser.
 
 ## 4. JetBrains IDE setup

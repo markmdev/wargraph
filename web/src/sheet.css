@@ -105,7 +105,7 @@ dialog.why[open] {
   min-width: 0;
 }
 
-.why-body > section + section {
+.why-body > section:not([hidden]) + section {
   padding-top: 24px;
   border-top: 1px solid var(--line);
 }

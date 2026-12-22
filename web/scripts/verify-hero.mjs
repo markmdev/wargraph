@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { walkBrokenLink, walkCoach, walkOnePool, walkShowcase, walkSteady } from "./coach-walk.mjs";
 import { serve } from "./serve.mjs";
 import { measure, watchClick, watchMotion } from "./measure.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_PATH || "playwright");
 const web = path.resolve(import.meta.dirname, "..");
 const sizes = [[1440, 900], [1280, 800], [390, 844]];
+const PORTRAITS = "https://ddragon.leagueoflegends.com/**";
+const FACE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1H0z" fill="#456"/></svg>`;
 
 async function walk(page, origin, phone) {
   let state = "loading";
@@ -18,7 +21,7 @@ async function walk(page, origin, phone) {
   let targets = 0;
   const fail = (message) => failures.push(`${state}: ${message}`);
   page.on("console", (message) => {
-    if (message.type() === "error") fail(message.text());
+    if (message.type() === "error" && !message.location().url.startsWith("https://ddragon.")) fail(message.text());
   });
   page.on("pageerror", (error) => fail(error.message));
   page.on("requestfailed", (request) => {
@@ -30,6 +33,8 @@ async function walk(page, origin, phone) {
     }
   });
   page.setDefaultTimeout(5000);
+  const portraits = !phone;
+  await page.route(PORTRAITS, (route) => (portraits ? route.fulfill({ contentType: "image/svg+xml", body: FACE }) : route.abort()));
   await page.addInitScript(watchMotion);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { async writeText(text) { window.copiedURL = text; } } });
@@ -56,9 +61,13 @@ async function walk(page, origin, phone) {
     }
   };
   const tiles = page.getByTestId("pool-grid").locator("button[data-champ]:visible");
+  const sheetOpen = () => page.locator("dialog.pool-sheet").evaluate((el) => el.open);
   const pool = async () => {
-    if (phone) await click("[data-action=open-pool]");
+    if (phone && !(await sheetOpen())) await click("[data-action=open-pool]");
     await tiles.first().waitFor();
+  };
+  const closePool = async () => {
+    if (phone && (await sheetOpen())) await click("[data-action=close-pool]");
   };
   const board = () => page.getByTestId("board").evaluate((el) => {
     const names = (selector) => [...el.querySelectorAll(selector)].map((e) => e.textContent.trim());
@@ -111,6 +120,8 @@ async function walk(page, origin, phone) {
     const name = await tiles.evaluateAll((nodes) => nodes.filter((e) => !e.disabled)
       .map((e) => e.dataset.champ).sort((a, b) => b.length - a.length)[0]);
     await click(page.getByTestId("pool-grid").locator(`button[data-champ="${name}"]`));
+    if (phone) assert.ok(await sheetOpen(), "The pool closed after one step");
+    await closePool();
     return name;
   };
 
@@ -192,6 +203,7 @@ async function walk(page, origin, phone) {
     const suggestion = page.getByTestId("likely").locator("button:not([data-role=SUP])").first();
     const champion = await suggestion.getAttribute("data-champ");
     await click(suggestion);
+    await closePool();
     const selected = page.getByTestId("board").locator(".slot.set").filter({ hasText: champion });
     assert.equal(await selected.locator(".slot-role").textContent(), role, "Suggestion replaced the explicit slot");
     await inspect("chosen role");
@@ -203,7 +215,7 @@ async function walk(page, origin, phone) {
     for (const game of [3, 4]) {
       if (game === 4) {
         await click(pin);
-        assert.equal(await page.locator("[data-swap]").count(), 0);
+        assert.equal(await page.locator("[data-swap]:not([hidden])").count(), 0);
       }
       await click(auto);
       const full = await verifyDraft(game, 20);
@@ -288,6 +300,8 @@ async function walk(page, origin, phone) {
     const score = page.getByTestId("board").locator(".score b");
     const tally = await score.allTextContents();
     assert.deepEqual(tally, ["3", "2"]);
+    await click(gamePip(1));
+    assert.deepEqual([await score.allTextContents(), await page.locator(".step-meta").textContent()], [["1", "0"], `Series complete · ${blueIsUs ? "3–2" : "2–3"}`]);
     await gamePip(5).click();
     assert.deepEqual(await score.allTextContents(), tally);
     const result = await download();
@@ -304,70 +318,34 @@ async function walk(page, origin, phone) {
     const mine = await saved();
     for (const undo of [() => click(page.getByTestId("restore-series")), () => page.keyboard.press("Meta+z")]) {
       await click(page.getByTestId("series-switcher"));
-      await click("[data-series=starter]");
+      await click("[data-example=synthetic]");
       assert.notEqual(await saved(), mine, "Starter series did not load");
       await inspect("starter over a changed series");
       await undo();
       assert.equal(await saved(), mine, "Undo did not bring the replaced series back");
     }
     await click(page.getByTestId("series-switcher"));
-    await click("[data-series=new]");
-    await inspect("series picker");
-    const start = await page.getByTestId("start-series").boundingBox();
-    assert.ok(start.y + start.height <= page.viewportSize().height - 4, "Start series is cut off by the viewport");
-    await click(page.locator("label:has(input[name=teamB]:enabled:not(:checked))").first());
-    const names = ["Cloud9 Challengers & Co", "FlyQuest Challengers <Blue>"];
-    await page.locator("[name=nameA]").fill(` ${names[0]} `);
-    await page.locator("[name=nameB]").fill(names[1]);
-    await click(page.getByTestId("start-series"));
-    locked.length = 0;
-    await verifyDraft(1, 0);
-    await inspect("empty series");
-    const seats = () => page.getByTestId("board").locator(".team-name").allTextContents();
-    const turn = () => page.getByTestId("hero-title").innerText();
-    const before = await seats();
-    assert.deepEqual(before, names);
-    await click("[data-swap=sides]");
-    assert.deepEqual(await seats(), [...before].reverse());
-    const first = await turn();
-    await click("[data-swap=firstPick]");
-    assert.notEqual(await turn(), first, "First pick did not change");
-    const swapped = await turn();
-    await page.reload();
-    assert.deepEqual(await seats(), [...before].reverse());
-    assert.equal(await turn(), swapped);
-    await inspect("reloaded seats");
-    const namedURL = await copy();
-    await page.goto(namedURL);
-    await page.getByTestId("leave-shared").waitFor();
-    assert.deepEqual(await seats(), [...names].reverse());
-    const dossier = await download();
-    for (const name of names) assert.ok(dossier.includes(name), `Missing ${name} in shared dossier`);
-    await click(page.getByTestId("leave-shared"));
+    await click("[data-example=synthetic]");
+    await click(gamePip(1));
+    assert.deepEqual(await page.getByTestId("board").locator(".score b").allTextContents(), ["1", "0"], "A locked game shows the score before it");
+    await click(gamePip(3));
+    await walkSteady({ page, phone, click, names: ["Vantor", "Ferro", "Cairn"] });
+    await click(page.getByTestId("series-switcher"));
+    await click("[data-example=synthetic]");
     await pool();
-    const search = page.getByRole("searchbox");
-    await search.fill("zzz-no-match");
-    assert.equal(await tiles.count(), 0, "Search returned unrelated champions");
-    await inspect("empty search");
-    await search.clear();
-    await tiles.first().waitFor();
-    const second = await tiles.nth(1).getAttribute("data-champ");
+    const before = await page.evaluate(() => window.__wargraph.state());
     await tiles.first().focus();
+    const open = await tiles.evaluateAll((nodes) => nodes.filter((e) => !e.disabled).map((e) => e.dataset.champ));
+    await page.getByTestId("pool-grid").locator(`button[data-champ="${open[0]}"]`).focus();
     await page.keyboard.press("ArrowRight");
-    assert.equal(await page.locator(":focus").getAttribute("data-champ"), second);
+    assert.equal(await page.locator(":focus").getAttribute("data-champ"), open[1]);
     await page.keyboard.press("Enter");
-    assert.deepEqual((await verifyDraft(1, 1)).bans, [second]);
+    assert.equal((await page.evaluate(() => window.__wargraph.state())).set, before.set + 1);
+    await closePool();
     await page.keyboard.press("Control+z");
-    await verifyDraft(1, 0);
-    await pool();
-    const ban = await choose();
-    assert.deepEqual((await verifyDraft(1, 1)).bans, [ban]);
-    await inspect("ban");
-
-    await page.keyboard.press("Meta+z");
-    await verifyDraft(1, 0);
+    assert.equal((await page.evaluate(() => window.__wargraph.state())).set, before.set);
     if (phone) {
-      for (let i = 0; i < 6; i++) {
+      while (await pin.isEnabled()) {
         await click(pin);
         await pool();
         await choose();
@@ -378,14 +356,19 @@ async function walk(page, origin, phone) {
       await inspect("six pins in Evidence");
       await click(page.getByTestId("why").locator('[data-line="F"]'));
       await click("[data-action=close-why]");
-      await verifyDraft(1, 5);
+      assert.equal((await page.evaluate(() => window.__wargraph.state())).line, "F");
     }
+    await click(page.getByTestId("series-switcher"));
+    await click("[data-example=synthetic]");
   }
 
   try {
     await page.goto(origin);
     await page.getByTestId("board").waitFor();
+    await walkShowcase({ page, phone, click, inspect });
     await inspect("starter");
+    assert.match(await page.getByTestId("riot-notice").innerText(), /WARGRAPH is not endorsed by Riot Games/);
+    assert.equal(await page.locator('a[href="/verified"]').count(), 0, "The desk links coaches to the judges' page");
     assert.ok(await page.locator(".ban .nm").first().isVisible(), "Bans carry no champion name");
     const pastBoards = [];
     for (const number of [1, 2]) {
@@ -406,11 +389,21 @@ async function walk(page, origin, phone) {
     await advanceToDecider(pins);
     await checkDecider();
     await checkNewSeries();
+    await walkCoach({ page, phone, portraits, click, inspect, download, copy, saved });
+    await click(page.getByTestId("series-switcher"));
+    await click("[data-example=showcase]");
+    await walkOnePool({ page, phone, click, inspect, download });
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto("about:blank");
+    await walkBrokenLink({ page, origin, inspect });
 
     state = "results";
     await page.goto(`${origin}/results`);
     await page.locator("h1").first().waitFor();
     await inspect(state);
+    assert.equal(await page.locator("details[open]").count(), 0);
+    await page.locator("details summary").first().click();
+    await inspect("results, one section open");
   } catch (error) {
     fail(error.message);
   }
@@ -426,16 +419,19 @@ let browser;
 let passed = 0;
 try {
   browser = await chromium.launch();
-  for (const [width, height] of sizes) {
+  const results = await Promise.all(sizes.map(async ([width, height]) => {
     const phone = width === 390;
     const page = await browser.newPage({
       viewport: { width, height }, isMobile: phone, hasTouch: phone, reducedMotion: "reduce",
     });
-    const { states, targets, timings, failures, behindBar } = await walk(page, `http://127.0.0.1:${port}`, phone);
+    const result = await walk(page, `http://127.0.0.1:${port}`, phone);
     await page.close();
+    return { name: `${width}×${height}`, ...result };
+  }));
+  for (const { name, states, targets, timings, failures, behindBar } of results) {
     if (!failures.length) passed++;
-    console.log(`${width}×${height} ${failures.length ? "FAIL" : "PASS"} · ${states} states · ${targets} targets · ${timings.length} clicks, slowest ${Math.max(0, ...timings).toFixed(1)}ms`);
-    if (behindBar.size) console.log(`  Scrolled past a docked bar to test: ${[...behindBar].join(", ")}`);
+    console.log(`${name} ${failures.length ? "FAIL" : "PASS"} · ${states} states · ${targets} targets · ${timings.length} clicks, slowest ${Math.max(0, ...timings).toFixed(1)}ms`);
+    if (behindBar.size) console.log(`  Scrolled past a docked bar to test: ${behindBar.size} controls`);
     for (const message of failures) console.error(`  ${message}`);
   }
 } finally {
