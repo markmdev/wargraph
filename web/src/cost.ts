@@ -166,7 +166,9 @@ export function mountCost(actions: DeskActions, askNewSeries: () => void) {
     if (game) return actions.openGame(Number(game));
     const action = el.closest<HTMLButtonElement>("[data-action]");
     if (!action || action.disabled || !last) return;
-    switch (action.dataset.action) {
+    const kind = action.dataset.action;
+    if (!kind) return;
+    switch (kind) {
       case "undo":
         return actions.undo();
       case "reopen":
@@ -179,9 +181,12 @@ export function mountCost(actions: DeskActions, askNewSeries: () => void) {
         return askNewSeries();
       case "lock":
       case "cancel-lock":
-        asking = action.dataset.action === "lock";
+        asking = kind === "lock";
         paint(last);
         $<HTMLElement>(asking ? ".winners [data-winner]" : "[data-action=lock]").focus();
+        return;
+      default:
+        return;
     }
   });
 }
