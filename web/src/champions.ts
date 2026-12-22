@@ -6,12 +6,23 @@ export const ROLES: readonly Role[] = ["TOP", "JNG", "MID", "BOT", "SUP"];
 export const ROLE_LABEL: Record<Role, string> = { TOP: "Top", JNG: "Jungle", MID: "Mid", BOT: "Bot", SUP: "Support" };
 
 export interface Champion {
+  id: string;
   name: string;
   role: Role;
-  flex: Role[];
+  flex: readonly Role[];
+}
+
+export interface InventedChampion extends Champion {
   tempo: number;
   tags: Tag[];
 }
+
+export interface Catalog {
+  champions: readonly Champion[];
+  byName: ReadonlyMap<string, Champion>;
+}
+
+export const catalog = (champions: readonly Champion[]): Catalog => ({ champions, byName: new Map(champions.map((c) => [c.name, c])) });
 
 const TABLE = `
 Basalt TOP - -0.3 engage,peel
@@ -86,16 +97,18 @@ Tidebell SUP - 0.2 engage,pick
 Vigil SUP TOP 0.4 engage
 `;
 
-export const CHAMPIONS: readonly Champion[] = TABLE.trim()
+export const CHAMPIONS: readonly InventedChampion[] = TABLE.trim()
   .split("\n")
   .map((line) => {
     const [name, role, flex, tempo, tags] = line.trim().split(/\s+/);
-    return { name, role: role as Role, flex: flex === "-" ? [] : (flex.split(",") as Role[]), tempo: Number(tempo), tags: tags.split(",") as Tag[] };
+    return { id: name, name, role: role as Role, flex: flex === "-" ? [] : (flex.split(",") as Role[]), tempo: Number(tempo), tags: tags.split(",") as Tag[] };
   });
 
-export const BY_NAME: ReadonlyMap<string, Champion> = new Map(CHAMPIONS.map((c) => [c.name, c]));
+const BY_NAME: ReadonlyMap<string, InventedChampion> = new Map(CHAMPIONS.map((c) => [c.name, c]));
 
-export function champ(name: string): Champion {
+export const EXAMPLE = catalog(CHAMPIONS);
+
+export function champ(name: string): InventedChampion {
   const c = BY_NAME.get(name);
   if (!c) throw new Error(`Unknown champion ${name}`);
   return c;

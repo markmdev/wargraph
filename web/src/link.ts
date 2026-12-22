@@ -1,6 +1,9 @@
-import type { Role } from "./champions.ts";
+import { ROLES, type Catalog, type Role } from "./champions.ts";
 import { assertDraft, DRAFT_ORDER, type Action, type Side } from "./fearless.ts";
-import { activeGame, vault, type CurrentGame, type SeriesState } from "./scenario.ts";
+import { OWN_TEAMS } from "./history.ts";
+import { LEAGUE } from "./league.ts";
+import { createOwnSeries, earlierGame, type EarlierGame } from "./own.ts";
+import { activeGame, catalogOf, vault, type CurrentGame, type RolePools, type SeriesState } from "./scenario.ts";
 import { createNewSeries, lineLetter, lockGame, pinnedLine, setAssignment } from "./series.ts";
 
 export interface LinkView {
@@ -19,21 +22,54 @@ function checksum(text: string): string {
   return (hash >>> 0).toString(36);
 }
 
-function steps(actions: readonly Action[]): string[] {
-  return actions.map((a) => a.kind === "pick" ? `${a.side}-${a.champion}-${a.role}` : `${a.side}-${a.champion}`);
+const LEAGUE_NAMES: ReadonlyMap<string, string> = new Map(LEAGUE.champions.map((c) => [c.id, c.name]));
+
+function idOf({ byName }: Catalog, name: string): string {
+  return byName.get(name)?.id ?? name;
+}
+
+function steps(actions: readonly Action[], catalog: Catalog): string[] {
+  return actions.map((a) => [a.side, idOf(catalog, a.champion), ...(a.kind === "pick" ? [a.role] : [])].join("-"));
+}
+
+const list = (names: readonly string[]) => names.map((name) => idOf(LEAGUE, name)).join("-");
+const readList = (text: string) => (text ? text.split("-").map((id) => LEAGUE_NAMES.get(id) ?? id) : []);
+const poolText = (pools: RolePools) => ROLES.map((role) => list(pools[role])).join(".");
+
+function readPools(text: string | null): RolePools {
+  const cells = (text ?? "").split(".");
+  if (cells.length !== ROLES.length) throw new Error("Invalid comfort pools");
+  const [TOP, JNG, MID, BOT, SUP] = cells.map(readList);
+  return { TOP, JNG, MID, BOT, SUP };
+}
+
+function readEarlier(text: string): EarlierGame {
+  const [side, winner, picksA = "", picksB = "", ...rest] = text.split(".");
+  if ((side !== "blue" && side !== "red") || (winner !== "blue" && winner !== "red") || rest.length) throw new Error("Invalid earlier game");
+  return { side, winner, picksA: readList(picksA), picksB: readList(picksB) };
 }
 
 export function encodeLink(series: SeriesState, view: LinkView = {}): string {
   const q = new URLSearchParams({ series: `1.${series.teamA}.${series.teamB}` });
   if (series.nameA) q.set("nameA", series.nameA);
   if (series.nameB) q.set("nameB", series.nameB);
+  const catalog = catalogOf(series);
+  if (series.pools) {
+    q.set("poolA", poolText(series.pools.teamA));
+    q.set("poolB", poolText(series.pools.teamB));
+  }
   const assignment = (g: CurrentGame) => [g.blueTeam === series.teamA ? "blue" : "red", g.firstPick];
   for (const g of series.finishedGames) {
-    q.append("played", [...assignment(g), g.winner, ...steps(g.actions)].join("."));
-    for (const line of g.pinnedLines ?? []) q.append(`pin${g.number}`, steps(line.actions).join("."));
+    if (g.picksOnly) {
+      const { side, winner, picksA, picksB } = earlierGame(series, g);
+      q.append("earlier", [side, winner, list(picksA), list(picksB)].join("."));
+      continue;
+    }
+    q.append("played", [...assignment(g), g.winner, ...steps(g.actions, catalog)].join("."));
+    for (const line of g.pinnedLines ?? []) q.append(`pin${g.number}`, steps(line.actions, catalog).join("."));
   }
-  if (series.game) q.set("draft", [...assignment(series.game), ...steps(series.game.actions)].join("."));
-  for (const line of series.pinnedLines) q.append("pin", steps(line.actions).join("."));
+  if (series.game) q.set("draft", [...assignment(series.game), ...steps(series.game.actions, catalog)].join("."));
+  for (const line of series.pinnedLines) q.append("pin", steps(line.actions, catalog).join("."));
   if (view.line) q.set("line", view.line);
   if (view.game != null) q.set("game", String(view.game));
   if (view.section) q.set("why", view.section);
@@ -44,12 +80,13 @@ export function encodeLink(series: SeriesState, view: LinkView = {}): string {
 function readSteps(tokens: string[], series: SeriesState): Action[] {
   if (tokens.length > DRAFT_ORDER.length) throw new Error("Too many draft steps");
   const actions = tokens.map((token): Action => {
-    const [side, champion, role] = token.split("-");
+    const [side, id, role] = token.split("-");
+    const champion = series.pools ? (LEAGUE_NAMES.get(id) ?? id) : id;
     return role === undefined
       ? { kind: "ban", side: side as Side, champion }
       : { kind: "pick", side: side as Side, champion, role: role as Role };
   });
-  assertDraft(actions, activeGame(series).firstPick, vault(series));
+  assertDraft(actions, activeGame(series).firstPick, vault(series), catalogOf(series));
   return actions;
 }
 
@@ -58,10 +95,11 @@ export function decodeLink(hash: string): Link {
   const [version, teamA, teamB] = (q.get("series") ?? "").split(".");
   if (!hash.startsWith("#") || version !== "1" || !teamA || !teamB) return { ok: false, code: "format", reason: "Unrecognized series link" };
   try {
-    let series = createNewSeries({
-      teamA, teamB, firstSide: "blue", firstPick: "blue",
-      nameA: q.get("nameA") ?? undefined, nameB: q.get("nameB") ?? undefined,
-    });
+    const names = { nameA: q.get("nameA") ?? undefined, nameB: q.get("nameB") ?? undefined };
+    const seats = { firstSide: "blue", firstPick: "blue" } as const;
+    let series = teamA === OWN_TEAMS[0].id && teamB === OWN_TEAMS[1].id
+      ? createOwnSeries({ ...names, ...seats, pools: { teamA: readPools(q.get("poolA")), teamB: readPools(q.get("poolB")) }, earlier: q.getAll("earlier").map(readEarlier) })
+      : createNewSeries({ teamA, teamB, ...seats, ...names });
     const readPins = (key: string) => q.getAll(key).map((value, i) => ({
       letter: lineLetter(i),
       actions: readSteps(value ? value.split(".") : [], series),

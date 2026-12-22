@@ -37,13 +37,13 @@ test("the public synthetic page is named Backtest and says it is synthetic befor
   const h1 = text(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html)![1]).trim();
   assert.equal(h1, "Backtest");
   assert.equal(count(html, "<h1"), 1);
-  const subtitle = "This page tests the draft pipeline on synthetic Fearless best-of-five series it never trained on. The scorecard for the licensed starter pack is on the Judges page.";
+  const subtitle = "This page tests the draft pipeline on synthetic Fearless best-of-five series it never trained on. The scorecard for the licensed starter pack is behind the judges’ sign-in.";
   const invented = `Every number on this page comes from an invented ${synthetic.ingest.series_attempted}-series pack`;
   const firstNumber = shown.indexOf("All 16 model and data checks passed");
   assert.ok(shown.indexOf(subtitle) > 0 && shown.indexOf(subtitle) < shown.indexOf(invented));
   assert.ok(shown.indexOf(invented) < firstNumber);
   assert.ok(shown.includes("None is a result on real games."));
-  assert.ok(!shown.includes("/verified"), "the page names the Judges page, not its route");
+  assert.ok(!shown.includes("/verified"), "the page names the judges' sign-in, not its route");
   assert.equal(synthetic.verdict, "GO");
   assert.ok(!/class="verdict/.test(html), "no verdict banner on the synthetic page");
   assert.ok(!/\bGO\b/.test(shown), "the synthetic pack's own GO verdict is never shown");
@@ -84,6 +84,16 @@ test("the public page keeps the results and drops run internals", () => {
     assert.ok(shown.includes(kept), kept);
   }
   assert.ok(shown.includes("Zero GRID-trained weights ship to the browser."));
+});
+
+test("the public page opens on the results and the way to reproduce them, with every method note folded away", () => {
+  const html = scorecardHtml(synthetic, '<section id="reproduce"></section>');
+  assert.ok(html.indexOf('class="kpis"') < html.indexOf('id="reproduce"') && html.indexOf('id="reproduce"') < html.indexOf("<details"));
+  assert.equal(count(html, "<details"), 9);
+  assert.equal(count(html, " open>"), 0);
+  const missed = scorecardHtml(variant((d) => (d.macro.promotion.delta = -0.02)));
+  assert.match(missed, /<details class="card" id="macro" open>/, "a reported miss is never folded away");
+  assert.equal(count(scorecardHtml(variant((d) => (d.provenance = "real_pack"))), " open>"), 9, "judges see every section open");
 });
 
 test("pack names come from the scorecard, not from a hard-coded league", () => {

@@ -79,7 +79,7 @@ test("a blocked tab still holds the draft in memory and reports a refused write 
   const store = guardStore(refuses("SecurityError"));
   const s = restoreSession(store);
   assert.equal(store.failure, null);
-  s.series = applyAction(s.series, "Harrow");
+  s.series = applyAction(STARTER_SERIES, "Harrow");
   saveSession(s, store);
   assert.equal(store.failure, "blocked");
   assert.equal(s.series.game?.actions.at(-1)?.champion, "Harrow");

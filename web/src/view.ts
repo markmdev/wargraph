@@ -1,9 +1,9 @@
 import type { Role } from "./champions.ts";
 import { DRAFT_ORDER, stepAt, type Action, type Kind, type Side } from "./fearless.ts";
 import type { Team } from "./history.ts";
-import { sideTeam, type SeriesState } from "./scenario.ts";
-import type { NewSeriesChoice } from "./series.ts";
-import { evaluateLine, openRoom, type LineEval, type Room, type World } from "./warroom.ts";
+import { score, sideTeam, type SeriesState } from "./scenario.ts";
+import type { OwnTeams } from "./own.ts";
+import { comfortToday, evaluateLine, hasPool, knownLeft, openRoom, type LineEval, type PoolColumn, type Room, type World } from "./warroom.ts";
 
 export interface Step {
   index: number;
@@ -21,7 +21,6 @@ export interface Notice {
 }
 
 export interface DeskView {
-  world: World;
   series: SeriesState;
   room: Room;
   lines: LineEval[];
@@ -36,11 +35,11 @@ export interface DeskView {
   target: Role | null;
   notice: Notice | null;
   unsaved: string | null;
+  broken: string | null;
 }
 
-export type { NewSeriesChoice } from "./series.ts";
-
 export type Swap = "sides" | "firstPick";
+export type Example = "showcase" | "synthetic";
 
 export interface DeskActions {
   play(champion: string, role?: Role): void;
@@ -53,8 +52,9 @@ export interface DeskActions {
   viewLine(letter: string | null): void;
   lock(winnerTeamId: string): void;
   openGame(number: number | null): void;
-  newSeries(choice: NewSeriesChoice): void;
-  starter(): void;
+  startSeries(series: SeriesState): void;
+  editTeams(teams: OwnTeams): void;
+  loadExample(which: Example): void;
   restoreSeries(): void;
   copyLink(): void;
   leaveShared(): void;
@@ -71,6 +71,7 @@ export interface ViewInput {
   target: Role | null;
   notice: Notice | null;
   unsaved: string | null;
+  broken: string | null;
 }
 
 export const MAX_PINS = 6;
@@ -90,7 +91,7 @@ export function buildView(world: World, input: ViewInput): DeskView {
   const currentGame = series.game ?? last;
   const past = input.game !== null && input.game !== currentGame?.number ? series.finishedGames[input.game - 1] : undefined;
   const shown: SeriesState = past ? { ...series, finishedGames: series.finishedGames.slice(0, past.number - 1), game: past, pinnedLines: [] } : series;
-  const room = openRoom(world, shown);
+  const room = openRoom(world, shown, past);
   const review = !series.game || past !== undefined;
   const draft = evaluateLine(room);
   const lines = review ? [draft] : [draft, ...shown.pinnedLines.map((line) => evaluateLine(room, line))];
@@ -100,12 +101,11 @@ export function buildView(world: World, input: ViewInput): DeskView {
   if (!review && index < DRAFT_ORDER.length) {
     const { kind, side } = stepAt(index, room.game.firstPick);
     const ordinal = current.actions.filter((a) => a.kind === kind && a.side === side).length + 1;
-    const role = kind === "pick" ? (input.target ?? current.projection.actions[index].role ?? null) : null;
+    const role = kind === "pick" ? (input.target ?? current.projection.actions[index]?.role ?? null) : null;
     step = { index, kind, side, team: sideTeam(room.game, side), ordinal, role };
   }
   const editable = !review && !input.shared;
   return {
-    world,
     series,
     room,
     lines,
@@ -115,12 +115,13 @@ export function buildView(world: World, input: ViewInput): DeskView {
     shared: input.shared,
     editable,
     assignable: editable && room.game.actions.length === 0 && series.pinnedLines.length === 0,
-    canReopen: !input.shared && last !== undefined &&
+    canReopen: !input.shared && last !== undefined && !last.picksOnly &&
       (!series.game || past === last || (!review && input.line === null && series.game.actions.length === 0)),
     pinBlocked: review ? null : pinBlocked(series),
     target: step?.kind === "pick" ? input.target : null,
     notice: input.notice,
     unsaved: input.unsaved,
+    broken: input.broken,
   };
 }
 
@@ -129,3 +130,22 @@ export const lineKey = (line: LineEval) => line.letter ?? "draft";
 export const sideLabel = (side: Side) => (side === "blue" ? "Blue" : "Red");
 
 export const stepLabel = (step: Step) => `${sideLabel(step.side)} ${step.kind} ${step.ordinal}`;
+
+export const seriesStatus = (series: SeriesState) => `${series.game ? `Game ${series.game.number}` : "Series complete"} · ${score(series).join("–")}`;
+
+function nextGame(room: Room, next: PoolColumn): string {
+  const us = knownLeft(room, next, "us");
+  const them = knownLeft(room, next, "them");
+  if (us !== null && them !== null) return `${us} vs ${them}`;
+  return us === null ? `opponent ${them} left` : `${us} left`;
+}
+
+export function resultLine(view: DeskView): string {
+  const { room, current } = view;
+  if (!hasPool(room, "us") && !hasPool(room, "them")) return "No comfort pools entered";
+  const { comfort, picks } = comfortToday(room, current, "us");
+  const next = current.pools.next;
+  const now = view.review ? `Game ${room.game.number}` : "Today";
+  const ahead = next ? `Next game: ${nextGame(room, next)}` : "Last game";
+  return [picks ? `${now}: ${comfort}/${picks} comfort` : "", ahead].filter(Boolean).join(" · ");
+}

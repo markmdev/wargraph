@@ -1,0 +1,467 @@
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+
+dialog.setup {
+  width: min(1080px, calc(100vw - 32px));
+  height: min(760px, calc(100dvh - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+dialog.setup[open] {
+  display: grid;
+  animation: rise 200ms var(--ease-out);
+}
+
+.setup form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.setup form > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 10px 24px;
+}
+
+.setup form > header h2 {
+  font-size: var(--fs-head);
+}
+
+.setup form > footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line-2);
+}
+
+.setup form > footer .quiet {
+  margin-left: -14px;
+}
+
+.setup form > footer .primary {
+  height: 40px;
+  padding: 0 22px;
+  font-size: var(--fs-body);
+}
+
+.setup-error {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: var(--fs-small);
+  color: var(--scrim);
+}
+
+.setup-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  min-height: 0;
+}
+
+.setup-main {
+  display: grid;
+  align-content: start;
+  gap: 22px;
+  padding: 6px 24px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.setup fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setup legend,
+.field span {
+  display: block;
+  margin-bottom: 7px;
+  padding: 0;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.field input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 600 var(--fs-title)/1 var(--font);
+}
+
+.field input::placeholder {
+  font-weight: 450;
+  color: var(--text-3);
+}
+
+.field input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.seg > div {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.seg-opt {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: var(--fs-small);
+  font-weight: 550;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--press), color var(--press);
+}
+
+.seg-opt > span {
+  min-width: 0;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seg-opt input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.seg-opt:has(input:checked) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.seg-opt.blue::before,
+.seg-opt.red::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  flex: none;
+}
+
+.seg-opt.blue::before {
+  background: var(--blue);
+}
+
+.seg-opt.red::before {
+  background: var(--red);
+}
+
+.setup h3 {
+  font: 650 var(--fs-title)/1.25 var(--font);
+}
+
+.setup h3 small {
+  margin-left: 6px;
+  font-size: var(--fs-caption);
+  font-weight: 450;
+  color: var(--text-3);
+}
+
+.setup .lead {
+  margin-top: 4px;
+  max-width: 60ch;
+  font-size: var(--fs-small);
+  color: var(--text-3);
+}
+
+.setup-main section > .seg {
+  margin-top: 8px;
+}
+
+.setup-main section > .seg legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.matrix {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 5px 8px;
+  margin-top: 12px;
+}
+
+.matrix.picks {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
+.matrix > b {
+  min-width: 0;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--bg);
+  transition: background-color var(--press), border-color var(--press);
+}
+
+.cell[aria-pressed="true"] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.cell .add,
+.cell small {
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+
+.vacant {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px dashed var(--line-3);
+  border-radius: 6px;
+  color: var(--text-3);
+  flex: none;
+}
+
+.played-list {
+  display: grid;
+}
+
+.played {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 10px 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-2);
+}
+
+.played h4 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font: 700 var(--fs-title)/1 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.setup-pick {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+  padding: 6px 0 0 20px;
+  border-left: 1px solid var(--line-2);
+}
+
+.setup-pick > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  padding-right: 20px;
+}
+
+.setup-pick > header h3 {
+  min-width: 0;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-pick > header .btn {
+  display: none;
+}
+
+.setup-pick .search {
+  margin-right: 20px;
+}
+
+.setup-pick .hint {
+  min-height: 18px;
+  padding-right: 20px;
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+
+.setup-pick .hint.warn {
+  color: var(--scrim);
+}
+
+.setup-grid {
+  padding: 2px 16px 16px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.setup-grid .none {
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.tile.chosen {
+  border-color: var(--text);
+  background: var(--raised);
+}
+
+@media (hover: hover) {
+  .cell:hover,
+  .seg-opt:hover {
+    background: var(--hover);
+  }
+}
+
+@media (max-width: 900px) {
+  dialog.setup {
+    width: 100%;
+    max-width: 640px;
+    height: calc(100dvh - 20px);
+    margin: auto auto 0;
+    border-bottom: 0;
+    border-radius: 18px 18px 0 0;
+  }
+  .setup form > header {
+    padding: 6px 6px 4px 16px;
+  }
+  .setup form > footer {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  }
+  .setup form > footer .quiet {
+    margin-left: 0;
+    padding: 0 4px;
+  }
+  .setup form > footer .primary {
+    flex: 1;
+    height: 44px;
+  }
+  .setup-error {
+    order: -1;
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .setup-error:empty {
+    display: none;
+  }
+  .setup-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-main {
+    gap: 18px;
+    padding: 4px 16px 20px;
+  }
+  .pair {
+    gap: 12px;
+  }
+  .field input {
+    height: 44px;
+  }
+  .seg-opt {
+    height: 44px;
+  }
+  .matrix {
+    grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 6px;
+  }
+  .row-name {
+    font-size: 0;
+  }
+  .cell {
+    height: 44px;
+    gap: 3px;
+    padding: 0 5px;
+    overflow: hidden;
+  }
+  .cell .sigil,
+  .vacant {
+    width: 24px;
+    height: 24px;
+  }
+  .played {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-pick {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    padding: 4px 0 0 16px;
+    border-left: 0;
+    background: var(--surface);
+  }
+  .setup.picking .setup-pick {
+    display: grid;
+  }
+  .setup-pick > header,
+  .setup-pick .hint {
+    padding-right: 16px;
+  }
+  .setup-pick > header .btn {
+    display: inline-flex;
+  }
+  .setup-pick .search {
+    margin-right: 16px;
+  }
+}

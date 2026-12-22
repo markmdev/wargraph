@@ -9,11 +9,11 @@ import { CHAMPIONS } from "../src/champions.ts";
 import { schematic } from "../src/schematic.ts";
 import { applyAction, autoDraftGame, createNewSeries, lockGame, pinLine, STARTER_SERIES } from "../src/series.ts";
 import { monogram, sigil } from "../src/sigils.ts";
-import { buildView, stepLabel, type DeskActions, type DeskView, type ViewInput } from "../src/view.ts";
-import { buildWorld } from "../src/warroom.ts";
+import { buildView, resultLine, stepLabel, type DeskActions, type DeskView, type ViewInput } from "../src/view.ts";
+import { buildWorld, comfortLeft, comfortToday } from "../src/warroom.ts";
 
 const world = buildWorld();
-const look = (input: Partial<ViewInput>) => buildView(world, { series: STARTER_SERIES, line: null, game: null, shared: false, target: null, notice: null, unsaved: null, ...input });
+const look = (input: Partial<ViewInput>) => buildView(world, { series: STARTER_SERIES, line: null, game: null, shared: false, target: null, notice: null, unsaved: null, broken: null, ...input });
 
 test("every champion gets its own two-letter monogram and a stable sigil", () => {
   const marks = CHAMPIONS.map((c) => monogram(c.name));
@@ -40,7 +40,7 @@ test("a finished game opens read-only with the vault it was drafted under", () =
   assert.deepEqual([second.room.game.number, second.room.locks.size, second.current.actions.length], [2, 10, 20]);
   let over = STARTER_SERIES;
   while (over.game) over = lockGame(autoDraftGame(over, world), over.teamA);
-  const done = buildView(world, { series: over, line: null, game: null, shared: false, target: null, notice: null, unsaved: null });
+  const done = buildView(world, { series: over, line: null, game: null, shared: false, target: null, notice: null, unsaved: null, broken: null });
   assert.deepEqual([done.review, done.step, done.room.game.number], [true, null, over.finishedGames.length]);
 });
 
@@ -80,7 +80,7 @@ test("a renamed series shows its own tags on the evidence map and names the rost
   const renamed = createNewSeries({ teamA: "cirrus", teamB: "halcyon", nameA: "Cloud9", nameB: "FlyQuest", firstSide: "blue", firstPick: "blue" });
   const v = look({ series: renamed });
   const map = schematic(v.current.macro, { blue: 0.5, red: 0.3, neither: 0.2 }, v.room);
-  assert.match(map, />CLO</);
+  assert.match(map, />C9</);
   assert.match(map, />FLY</);
   assert.doesNotMatch(map, />(CV|HF)</);
   const attribution = "Cloud9 (Cirrus Vanguard roster) vs FlyQuest (Halcyon Forge roster)";
@@ -102,8 +102,8 @@ test("a withheld estimate gives each cause once, in plain words, across every pi
   const refused = v.lines.filter((line) => !line.supported);
   assert.deepEqual(refused.map((line) => line.letter), [null, "C"]);
   const causes = v.current.refusals;
-  assert.match(causes[0], /^Not enough matching synthetic games with a \w+ champion played in jungle$/);
-  assert.ok(causes.some((cause) => cause === "Cirrus Vanguard has fewer than 10 games of Lantern in jungle"));
+  assert.equal(causes[0], "No games on Lantern in jungle", "the reason a coach can act on comes first");
+  assert.match(causes.at(-1)!, /^Not enough matching synthetic games with a \w+ champion played in jungle$/);
   assert.equal(new Set(causes).size, causes.length);
   const dossier = buildDossier(v.room, v.current, v.lines.filter((line) => line !== v.current));
   assert.deepEqual(dossier.refusals, causes, "two lines with the same causes list them once");
@@ -127,7 +127,10 @@ test("the pin guard refuses a copy of an existing line and stops at six", () => 
 // WHY: Capture the desk's actual action handlers at the render boundary, including the guards behind disabled buttons.
 const surfaces: Record<string, string> = {
   "shell.ts": "export function mountShell(_, actions) { window.actions = actions } export function renderShell(view) { window.view = view }",
-  "board.ts": "export function mountBoard() {} export function renderBoard() {} export function resetPoolFilter() {} export function openNewSeries() {}",
+  "board.ts": "export function mountBoard() {} export function renderBoard() {} ",
+  "pool.ts": "export function mountPool() {} export function resetPoolFilter() {}",
+  "setup.ts": "export function mountSetup() {} export function openSetup() {}",
+  "faces.ts": "export function watchPortraits() {}",
   "cost.ts": "export function mountCost() {} export function renderCost() {}",
   "dossier-dialog.ts": "export function mountDossier() {} export function openDossier() {} export function closeDossier() {}",
   "evidence.ts": `
@@ -148,7 +151,7 @@ after(() => {
 });
 
 let instance = 0;
-async function desk(hash = "", saved: string | null = null) {
+async function desk(hash = "", saved: string | null = encodeLink(STARTER_SERIES)) {
   const location = new URL(hash, "https://example.org/");
   const data = new Map(saved === null ? [] : [[SESSION_KEY, saved]]);
   const sessionStorage = {
@@ -310,16 +313,20 @@ test("the desk refuses a duplicate pin and a seventh line through the real pin a
 test("Starter series, New series and Edit this draft never drop a changed series: Undo or the shortcut brings it back", async () => {
   const d = await desk();
   const a = d.actions;
-  a.starter();
+  a.loadExample("synthetic");
   assert.equal(d.view.notice?.undo, undefined, "an untouched starter has nothing to bring back");
   a.play(d.view.current.projection.actions[d.view.current.actions.length].champion);
   a.pin();
   const mine = d.raw();
   assert.ok(mine);
 
-  a.starter();
+  a.loadExample("showcase");
   assert.equal(d.raw(), null);
-  assert.deepEqual([d.view.notice?.text, d.view.notice?.undo], ["Starter series loaded", true]);
+  assert.deepEqual([d.view.notice?.text, d.view.notice?.undo], ["Example series loaded", true]);
+  a.restoreSeries();
+  a.loadExample("synthetic");
+  assert.equal(d.raw(), encodeLink(STARTER_SERIES));
+  assert.deepEqual([d.view.notice?.text, d.view.notice?.undo], ["Synthetic example loaded", true]);
   a.viewLine("A");
   a.openGame(1);
   assert.equal(d.view.notice?.undo, true, "looking around keeps the way back");
@@ -327,7 +334,7 @@ test("Starter series, New series and Edit this draft never drop a changed series
   assert.equal(d.raw(), mine);
   assert.equal(d.view.notice?.undo, undefined);
 
-  a.newSeries({ teamA: "verdant", teamB: "northgate", nameA: "Cloud9", nameB: "FlyQuest", firstSide: "blue", firstPick: "blue" });
+  a.startSeries(createNewSeries({ teamA: "verdant", teamB: "northgate", nameA: "Cloud9", nameB: "FlyQuest", firstSide: "blue", firstPick: "blue" }));
   assert.deepEqual([d.view.notice?.text, d.view.notice?.undo], ["New series · Cloud9 vs FlyQuest", true]);
   a.restoreSeries();
   assert.equal(d.raw(), mine);
@@ -340,10 +347,43 @@ test("Starter series, New series and Edit this draft never drop a changed series
   d.undo("ctrlKey");
   assert.equal(d.raw(), mine);
 
-  a.starter();
+  a.loadExample("synthetic");
   a.play(d.view.current.projection.actions[d.view.current.actions.length].champion);
   assert.equal(d.view.notice?.undo, undefined, "editing the new series ends the offer");
   d.undo("metaKey");
   assert.equal(d.view.current.actions.length, STARTER_SERIES.game!.actions.length, "the shortcut is back to undoing one step");
   assert.notEqual(d.raw(), mine);
+});
+
+test("a broken link says so and names what is on screen instead", async () => {
+  const bad = `${encodeLink(STARTER_SERIES).slice(0, -3)}`;
+  const first = await desk(bad, null);
+  assert.equal(first.view.broken, "This link is broken. Here’s an example series.");
+  assert.equal(first.view.notice, null);
+  first.actions.undo();
+  assert.equal(first.view.broken, null, "the warning leaves once the visitor starts drafting");
+  const own = await desk(bad, encodeLink(createNewSeries({ teamA: "verdant", teamB: "northgate", firstSide: "blue", firstPick: "red" })));
+  assert.equal(own.view.broken, "This link is broken. Here’s your own draft.");
+});
+
+test("a locked game shows the score after it, not before", () => {
+  assert.deepEqual(look({ game: 1 }).room.tally, [1, 0]);
+  assert.deepEqual(look({ game: 2 }).room.tally, [1, 1]);
+  assert.deepEqual(look({}).room.tally, [1, 1]);
+  const first = look({ game: 1 });
+  assert.ok(buildDossier(first.room, first.current).body.includes("series 1–0"));
+});
+
+test("a pick the team barely plays costs today's comfort even when it saves next game's pool", () => {
+  const read = (champion: string) => {
+    const v = look({ series: applyAction({ ...STARTER_SERIES, pinnedLines: [] }, champion) });
+    const { comfort, picks } = comfortToday(v.room, v.current, "us");
+    return { today: `${comfort}/${picks}`, next: comfortLeft(v.current.pools.next, "us").length, line: resultLine(v), why: v.current.refusals[0] };
+  };
+  const vantor = read("Vantor");
+  const kite = read("Kite");
+  assert.ok(vantor.next > kite.next);
+  assert.deepEqual([vantor.today, kite.today], ["4/5", "5/5"]);
+  assert.equal(vantor.line, "Today: 4/5 comfort · Next game: 17 vs 12");
+  assert.equal(vantor.why, "Only 2 games on Vantor in top");
 });

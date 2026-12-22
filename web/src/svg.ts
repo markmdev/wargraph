@@ -30,6 +30,6 @@ export const ICON = {
   chevron: icon("M7 10l5 5 5-5"),
   close: icon("M6 6l12 12M18 6L6 18"),
   search: icon("M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14ZM20 20l-4-4"),
-  undo: icon("M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12h-1"),
+  undo: icon("M9 5L4 10l5 5M4 10h10.5a4.75 4.75 0 0 1 0 9.5H12"),
   check: icon("M5 12.5l4.5 4.5L19 7.5"),
 };

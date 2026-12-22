@@ -1,24 +1,31 @@
 import "./style.css";
 import "./decision.css";
 import "./cost.css";
+import "./pool.css";
+import "./setup.css";
 import "./sheet.css";
 import "./evidence.css";
 import "./dossier.css";
-import { mountBoard, openNewSeries, renderBoard, resetPoolFilter } from "./board.ts";
+import { mountBoard, renderBoard } from "./board.ts";
 import type { Role } from "./champions.ts";
 import { mountCost, renderCost } from "./cost.ts";
 import { $ } from "./dom.ts";
 import { closeDossier, mountDossier, openDossier } from "./dossier-dialog.ts";
 import { closeEvidence, evidenceSection, isSection, mountEvidence, openEvidence, renderEvidence } from "./evidence.ts";
 import { DRAFT_ORDER, other } from "./fearless.ts";
+import { watchPortraits } from "./faces.ts";
 import { decodeLink, encodeLink, type Link } from "./link.ts";
+import { editOwnTeams } from "./own.ts";
+import { mountPool, resetPoolFilter } from "./pool.ts";
 import { installProbe, type ProbeState } from "./probe.ts";
-import { applyAction, autoDraftRemaining, createNewSeries, lineLetter, lockGame, pinLine, reopenGame, restoreLine, setAssignment, STARTER_SERIES, undoAction, type SeriesState } from "./series.ts";
+import { applyAction, autoDraftRemaining, lineLetter, lockGame, pinLine, reopenGame, restoreLine, setAssignment, STARTER_SERIES, undoAction, type SeriesState } from "./series.ts";
 import { seriesTeamName, sideTeam } from "./scenario.ts";
 import { guardStore, openSession, resetSession, restoreSession, saveSession, type Session, type StorageFailure } from "./session.ts";
-import { mountShell, renderShell } from "./shell.ts";
-import { buildView, sideLabel, stepLabel, type DeskActions, type DeskView, type Notice } from "./view.ts";
-import { buildWorld, comfortLeft, lineText } from "./warroom.ts";
+import { mountSetup, openSetup } from "./setup.ts";
+import { SHOWCASE_SERIES } from "./showcase.ts";
+import { mountShell, renderShell, type Setup } from "./shell.ts";
+import { buildView, sideLabel, stepLabel, type DeskActions, type DeskView, type Example, type Notice } from "./view.ts";
+import { buildWorld, comfortToday, knownLeft, lineText } from "./warroom.ts";
 
 const UNSAVED: Record<StorageFailure, string> = {
   full: "Not saved · this tab's storage is full",
@@ -30,7 +37,7 @@ const world = buildWorld();
 const store = guardStore(() => window.sessionStorage);
 const own = restoreSession(store);
 let session = own;
-const ui = { game: null as number | null, target: null as Role | null, notice: null as Notice | null };
+const ui = { game: null as number | null, target: null as Role | null, notice: null as Notice | null, broken: null as string | null };
 let replaced: { session: Session; said: string } | null = null;
 
 const shared = () => session !== own;
@@ -45,12 +52,14 @@ function persist() {
   if (!shared()) saveSession(own, store);
 }
 
+const EXAMPLES: Record<Example, SeriesState> = { showcase: SHOWCASE_SERIES, synthetic: STARTER_SERIES };
+const untouched = () => Object.values(EXAMPLES).some((series) => encodeLink(own.series) === encodeLink(series));
+
 function applyLink(link: Link | null): string | null {
   session = own;
   ui.game = null;
   if (!link) return null;
-  if (!link.ok) return `${link.reason}. Showing your own draft.`;
-  if (link.section && !isSection(link.section)) return "Unknown evidence section. Showing your own draft.";
+  if (!link.ok || (link.section && !isSection(link.section))) return untouched() ? "This link is broken. Here’s an example series." : "This link is broken. Here’s your own draft.";
   session = openSession(link.series, link.line);
   ui.game = link.game;
   return null;
@@ -71,17 +80,19 @@ function look(): DeskView {
     target: ui.target,
     notice: ui.notice,
     unsaved: !shared() && store.failure ? UNSAVED[store.failure] : null,
+    broken: ui.broken,
   });
 }
 
 const opening = readLink();
 const openingRefused = applyLink(opening);
-if (openingRefused) ui.notice = warn(openingRefused);
+ui.broken = openingRefused;
 let view = look();
 
 function probeState(): ProbeState {
   const { room, current, step } = view;
   const next = current.pools.next;
+  const today = comfortToday(room, current, "us");
   return {
     game: room.game.number,
     locks: room.locks.size,
@@ -92,7 +103,9 @@ function probeState(): ProbeState {
     response: current.projection.response.map((c) => c.champion),
     coachLine: lineText(current.projection.line),
     refusals: current.refusals,
-    nextComfort: next ? [comfortLeft(next, "us").length, comfortLeft(next, "them").length] : null,
+    nextComfort: next ? [knownLeft(room, next, "us"), knownLeft(room, next, "them")] : null,
+    today: [today.comfort, today.picks],
+    own: room.record === null,
     shared: shared(),
     review: view.review,
     whyOpen: evidenceSection() !== null,
@@ -120,16 +133,18 @@ function commit(series: SeriesState, notice: Notice | null = null) {
   replaced = null;
   ui.target = null;
   ui.notice = notice;
+  ui.broken = null;
   persist();
   refresh();
 }
 
 function replaceSeries(said: string, load: () => Notice | null) {
   const before = { ...own };
-  const worthKeeping = encodeLink(before.series) !== encodeLink(STARTER_SERIES);
+  const worthKeeping = !untouched();
   session = own;
   ui.game = null;
   ui.target = null;
+  ui.broken = null;
   resetPoolFilter();
   const notice = load() ?? info(said);
   replaced = worthKeeping ? { session: before, said } : null;
@@ -199,8 +214,7 @@ const actions: DeskActions = {
     ui.notice = shared() ? null : offerUndo();
     refresh();
   },
-  newSeries(choice) {
-    const series = createNewSeries(choice);
+  startSeries(series) {
     replaceSeries(`New series · ${versus(series)}`, () => {
       own.series = series;
       own.line = null;
@@ -208,8 +222,17 @@ const actions: DeskActions = {
       return null;
     });
   },
-  starter() {
-    replaceSeries("Starter series loaded", () => (resetSession(own, store) ? warn(RESET_REFUSED) : null));
+  editTeams(teams) {
+    if (!shared()) commit(editOwnTeams(own.series, teams), info("Teams and pools saved"));
+  },
+  loadExample(which) {
+    replaceSeries(which === "synthetic" ? "Synthetic example loaded" : "Example series loaded", () => {
+      if (which === "showcase") return resetSession(own, store) ? warn(RESET_REFUSED) : null;
+      own.series = EXAMPLES[which];
+      own.line = null;
+      persist();
+      return null;
+    });
   },
   restoreSeries() {
     if (!replaced || shared()) return;
@@ -268,11 +291,15 @@ function landLink(link: Link | null, refused: boolean) {
   if (refused) writeLink(null);
 }
 
-const askNewSeries = () => openNewSeries(view);
+const setup: Setup = { start: () => openSetup(view, false), edit: () => openSetup(view, true) };
+const app = $<HTMLElement>("#app");
 
-mountShell($<HTMLElement>("#app"), actions, askNewSeries);
+mountShell(app, actions, setup);
+mountPool(actions);
 mountBoard(actions);
-mountCost(actions, askNewSeries);
+mountCost(actions, setup);
+mountSetup(actions);
+watchPortraits(app);
 mountEvidence(actions, () => writeLink(null));
 mountDossier(() => view, () => {});
 
@@ -281,13 +308,16 @@ window.addEventListener("hashchange", () => {
   const refused = applyLink(link);
   closeDossier();
   ui.target = null;
-  ui.notice = refused ? warn(refused) : null;
+  ui.notice = null;
+  ui.broken = refused;
   refresh();
   landLink(link, refused !== null);
 });
 
 window.addEventListener("keydown", (ev) => {
-  if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key === "z" && !(ev.target as HTMLElement).closest("input, dialog")) {
+  const at = ev.target as HTMLElement;
+  const typing = at.closest("dialog[open]") !== null || !!at.closest("input")?.value;
+  if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key === "z" && !typing) {
     ev.preventDefault();
     if (replaced && !shared()) actions.restoreSeries();
     else if (view.editable && view.current.actions.length > 0) actions.undo();

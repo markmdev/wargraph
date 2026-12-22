@@ -7,15 +7,17 @@ import { teamLabel } from "./names.ts";
 import { goldText } from "./macro.ts";
 import { BEST_OF } from "./scenario.ts";
 import { goldChart, goldSpan, schematic } from "./schematic.ts";
+import { comfortMeaning } from "./comfort-table.ts";
 import { glyph, ICON } from "./svg.ts";
 import { lineKey, type DeskActions, type DeskView } from "./view.ts";
-import { COMFORT_GAMES, gameLabel, lineLabel, type LineEval, type PoolColumn } from "./warroom.ts";
+import { gameLabel, isEntered, lineLabel, type LineEval, type PoolColumn } from "./warroom.ts";
 
 export const SECTIONS = ["macro", "pools"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 export const isSection = (value: string): value is Section => (SECTIONS as readonly string[]).includes(value);
 
+const AND = new Intl.ListFormat("en", { type: "conjunction" });
 const dialog = () => $<HTMLDialogElement>("dialog.why");
 let section: Section = SECTIONS[0];
 
@@ -23,10 +25,11 @@ function macro(view: DeskView, e: LineEval): string {
   const { room } = view;
   const side = room.us;
   const m = e.macro;
-  const base = room.baseline;
+  if (!room.record || !m) return "";
+  const base = room.record.baseline;
   const head = `<div class="sec-head"><h2>First dragon and gold at 14:00</h2></div>`;
   if (!e.supported || !m.rates || !m.bands || !m.gold) {
-    return `${head}<div class="refuse" data-testid="off-support-stamp"><b class="scrim">Needs a scrim</b><p>No first-dragon band or gold curve is quoted for this draft.</p><ul>${e.refusals.map((r) => `<li>${esc(r)}.</li>`).join("")}</ul></div>`;
+    return `${head}<div class="refuse" data-testid="off-support-stamp"><b class="scrim">Not enough games to compare</b><p>First dragon and gold are left out for this draft because:</p><ul>${e.refusals.map((r) => `<li>${esc(r)}.</li>`).join("")}</ul></div>`;
   }
   const labels = dragonLabels(room);
   const bars = `<ul class="dbars" data-testid="macro-band">${([other(side), side, "neither"] as const)
@@ -46,27 +49,27 @@ function macro(view: DeskView, e: LineEval): string {
     </div>`;
 }
 
-function poolCell(view: DeskView, column: PoolColumn, role: Role, back: string | null): string {
+function poolCell(view: DeskView, column: PoolColumn, role: Role, back: string[]): string {
   const cell = column.cells[role];
   const a = teamLabel(view.series, view.series.teamA);
   const b = teamLabel(view.series, view.series.teamB);
-  const team = (tag: string, names: string[]) => `<span class="pteam"><i>${esc(tag)}</i><b>${names.length}</b><span class="pnames">${names.length ? names.map(esc).join(", ") : "none left"}</span></span>`;
-  return `<td data-role="${role}" data-game="g${column.game}" data-us="${esc(cell.us.join(","))}" data-them="${esc(cell.them.join(","))}">${team(a.tag, cell.us)}${team(b.tag, cell.them)}${back ? `<em class="returns">${esc(back)} is legal again</em>` : ""}</td>`;
+  const team = (tag: string, seat: "us" | "them", names: string[]) => `<span class="pteam"><i>${esc(tag)}</i><b>${isEntered(view.room, seat, role) ? names.length : "–"}</b><span class="pnames">${names.map(esc).join(", ") || (isEntered(view.room, seat, role) ? "none left" : "not entered")}</span></span>`;
+  return `<td data-role="${role}" data-game="g${column.game}" data-us="${esc(cell.us.join(","))}" data-them="${esc(cell.them.join(","))}">${team(a.tag, "us", cell.us)}${team(b.tag, "them", cell.them)}${back.length ? `<em class="returns">${esc(AND.format(back))} ${back.length > 1 ? "are" : "is"} legal again</em>` : ""}</td>`;
 }
 
 function pools(view: DeskView, e: LineEval): string {
   const { now, next } = e.pools;
   const rows = ROLES.map((r) => {
-    const back = next && e.actions.find((a) => a.kind === "ban" && next.cells[r].us.includes(a.champion))?.champion;
-    return `<tr><th scope="row">${glyph(r, 12)}<span>${ROLE_LABEL[r]}</span></th>${poolCell(view, now, r, null)}${next ? poolCell(view, next, r, back ?? null) : ""}</tr>`;
+    const back = next ? e.actions.filter((a) => a.kind === "ban" && next.cells[r].us.includes(a.champion)).map((a) => a.champion) : [];
+    return `<tr><th scope="row">${glyph(r, 12)}<span>${ROLE_LABEL[r]}</span></th>${poolCell(view, now, r, [])}${next ? poolCell(view, next, r, back) : ""}</tr>`;
   }).join("");
   const nextHead = !next
     ? ""
     : next.conditional
-      ? `<th scope="col" data-conditional="true">${gameLabel(next.game, true)}${next.game === BEST_OF ? ` · ${view.world.g5.band} of series get there` : ""}</th>`
+      ? `<th scope="col" data-conditional="true">${gameLabel(next.game, true)}${next.game === BEST_OF && view.room.record ? ` · ${view.room.record.world.g5.band} of series get there` : ""}</th>`
       : `<th scope="col">Game ${next.game}, after this draft</th>`;
   const later = next && !next.conditional ? `<p class="pools-note" data-testid="later-note" data-conditional="true">${esc(laterGameNote(view.room.game.number))}</p>` : "";
-  return `<div class="sec-head"><h2>Comfort picks left by role</h2><span class="sub">${COMFORT_GAMES}+ games in the role and still legal</span></div>
+  return `<div class="sec-head"><h2>Comfort picks left by role</h2><span class="sub">Comfort means ${comfortMeaning(view)}</span></div>
     <table aria-label="Comfort picks left by role"><thead><tr><th scope="col"><span class="sr">Role</span></th><th scope="col">Game ${now.game}, now</th>${nextHead}</tr></thead><tbody>${rows}</tbody></table>${later}`;
 }
 
@@ -80,12 +83,14 @@ export function renderEvidence(view: DeskView) {
     .map((line) => `<button type="button" role="radio" aria-checked="${line === e}" aria-label="Show ${lineLabel(line)}" data-line="${lineKey(line)}">${line.letter ?? "Draft"}</button>`)
     .join("");
   $(`[aria-checked="true"]`, picker)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  $<HTMLElement>(".why .macro").hidden = !view.room.record;
+  $(".why-title h2").textContent = view.room.record ? "Evidence" : "Pools by game";
   $(".why .macro").innerHTML = macro(view, e);
   $(".why .pools").innerHTML = pools(view, e);
 }
 
 export function openEvidence(view: DeskView, target: Section = SECTIONS[0]) {
-  section = target;
+  section = view.room.record ? target : "pools";
   if (!dialog().open) dialog().showModal();
   renderEvidence(view);
   const body = $<HTMLElement>(".why-body");

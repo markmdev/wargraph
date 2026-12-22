@@ -8,7 +8,9 @@ export interface ProbeState {
   response: string[];
   coachLine: string;
   refusals: string[];
-  nextComfort: [number, number] | null;
+  nextComfort: [number | null, number | null] | null;
+  today: [number, number];
+  own: boolean;
   shared: boolean;
   review: boolean;
   whyOpen: boolean;

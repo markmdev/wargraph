@@ -1,0 +1,60 @@
+details.card {
+  padding: 0;
+  gap: 0;
+}
+
+details.card[open] {
+  padding-bottom: 28px;
+}
+
+details.card::details-content {
+  display: grid;
+  gap: 14px;
+}
+
+.card summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.card summary::-webkit-details-marker {
+  display: none;
+}
+
+.card summary h2 {
+  font-size: 16px;
+}
+
+.card summary span {
+  margin-left: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-2);
+}
+
+.card summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: -4px 4px 0 4px;
+  border: solid var(--text-3);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+  flex: none;
+}
+
+.card[open] summary::after {
+  margin-top: 4px;
+  transform: rotate(-135deg);
+}
+
+.card summary:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
