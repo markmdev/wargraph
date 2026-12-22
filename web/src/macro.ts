@@ -23,6 +23,12 @@ export function keyLabel(k: CohortKey): string {
   return k.kind === "tempo" ? BIN_LABEL[k.bin] : `${ROLE_LABEL[k.from as keyof typeof ROLE_LABEL]} champion played in ${ROLE_LABEL[k.to as keyof typeof ROLE_LABEL].toLowerCase()}`;
 }
 
+export function thinCohortCause(k: CohortKey): string {
+  const games = "Not enough matching synthetic games";
+  if (k.kind === "tempo") return `${games} for this draft shape`;
+  return `${games} with a ${ROLE_LABEL[k.from as keyof typeof ROLE_LABEL].toLowerCase()} champion played in ${ROLE_LABEL[k.to as keyof typeof ROLE_LABEL].toLowerCase()}`;
+}
+
 const same = (a: CohortKey, b: CohortKey) => (a.kind === "tempo" && b.kind === "tempo" ? a.bin === b.bin : a.kind === "flex" && b.kind === "flex" && a.from === b.from && a.to === b.to);
 
 export const GOLD_STEP = 50;

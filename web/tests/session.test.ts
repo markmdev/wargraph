@@ -1,52 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SCENARIOS } from "../src/scenario.ts";
-import { guardStore, isLocked, isPristine, lockCurrent, openSession, resetSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario, type Session, type SessionStore } from "../src/session.ts";
-
-const view = (s: Session) => `${s.scenario}${selectedBranch(s)}${isLocked(s) ? "L" : ""}`;
-
-test("a lock belongs to one line: picking another branch never inherits it", () => {
-  const s = openSession(SCENARIOS);
-  selectBranch(s, "b");
-  lockCurrent(s);
-  assert.equal(view(s), "g3bL");
-  selectBranch(s, "a");
-  assert.equal(view(s), "g3a");
-  selectBranch(s, "b");
-  assert.equal(view(s), "g3bL");
-});
-
-test("switching scenarios keeps each scenario's own selection and reopens a locked line", () => {
-  const s = openSession(SCENARIOS);
-  selectBranch(s, "b");
-  lockCurrent(s);
-  selectBranch(s, "a");
-  assert.equal(view(s), "g3a");
-  switchScenario(s, "g4");
-  assert.equal(view(s), "g4a");
-  selectBranch(s, "c");
-  switchScenario(s, "g3");
-  assert.equal(view(s), "g3bL");
-  switchScenario(s, "g4");
-  assert.equal(view(s), "g4c");
-  selectBranch(s, "b");
-  lockCurrent(s);
-  selectBranch(s, "a");
-  assert.equal(view(s), "g4a");
-  switchScenario(s, "g3");
-  assert.equal(view(s), "g3bL");
-  switchScenario(s, "g4");
-  assert.equal(view(s), "g4bL");
-});
-
-test("locking a second line in the same scenario moves the lock", () => {
-  const s = openSession(SCENARIOS);
-  lockCurrent(s);
-  selectBranch(s, "b");
-  lockCurrent(s);
-  selectBranch(s, "a");
-  assert.equal(view(s), "g3a");
-});
+import { decodeLink, encodeLink } from "../src/link.ts";
+import { applyAction, autoDraftGame, autoDraftRemaining, createNewSeries, lockGame, pinLine, restoreLine, STARTER_SERIES } from "../src/series.ts";
+import { guardStore, openSession, resetSession, restoreSession, saveSession, SESSION_KEY, type SessionStore } from "../src/session.ts";
+import { buildWorld } from "../src/warroom.ts";
 
 function tab(raw: string | null = null) {
   const data = new Map<string, string>(raw === null ? [] : [[SESSION_KEY, raw]]);
@@ -54,213 +11,146 @@ function tab(raw: string | null = null) {
   return { store, raw: () => data.get(SESSION_KEY) ?? null };
 }
 
-const anyLine = () => true;
-const snapshot = (s: Session) => ({ scenario: s.scenario, selected: Object.fromEntries(s.selected), locked: Object.fromEntries(s.locked) });
-const payload = (x: object) => JSON.stringify({ v: 1, scenario: "g3", selected: {}, locked: {}, ...x });
-
-test("a reload restores the locked Game 3 line, the open game and the Game 4 choice", () => {
-  const { store } = tab();
-  const s = restoreSession(SCENARIOS, store, anyLine);
-  assert.ok(isPristine(s));
-  selectBranch(s, "b");
-  lockCurrent(s);
-  switchScenario(s, "g4");
-  selectBranch(s, "b");
-  saveSession(s, store);
-  const reloaded = restoreSession(SCENARIOS, store, anyLine);
-  assert.deepEqual(snapshot(reloaded), snapshot(s));
-  assert.equal(view(reloaded), "g4b");
-  assert.equal(reloaded.locked.get("g3"), "b");
-  lockCurrent(reloaded);
-  saveSession(reloaded, store);
-  assert.equal(view(restoreSession(SCENARIOS, store, anyLine)), "g4bL");
-});
-
-test("a saved session that is not ours is discarded instead of trusted", () => {
-  for (const raw of ["{not json", "[]", "null", "7", JSON.stringify({ v: 2, scenario: "g4", selected: { g3: "b" }, locked: { g3: "b" } }), JSON.stringify({ v: 1, scenario: "g4", selected: [], locked: {} }), JSON.stringify({ v: 1, selected: {}, locked: "b" })]) {
-    const { store, raw: saved } = tab(raw);
-    assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)), raw);
-    assert.equal(saved(), null, raw);
-  }
-});
-
-test("unknown branches and scenarios in a saved session fall back to the defaults", () => {
-  const { store, raw } = tab(payload({ scenario: "g9", selected: { g3: "z", g4: "b", g9: "a" }, locked: { g9: "a" } }));
-  const s = restoreSession(SCENARIOS, store, anyLine);
-  assert.deepEqual(snapshot(s), { scenario: "g3", selected: { g3: "a", g4: "b" }, locked: {} });
-  assert.deepEqual(JSON.parse(raw()!), { v: 1, ...snapshot(s) });
-});
-
-test("a saved lock the engine no longer accepts is dropped with everything built on it", () => {
-  const asked: string[] = [];
-  const { store } = tab(payload({ scenario: "g4", selected: { g3: "c", g4: "b" }, locked: { g3: "c", g4: "b" } }));
-  const s = restoreSession(SCENARIOS, store, (_, scenario, branch) => {
-    asked.push(scenario + branch);
-    return branch !== "c";
-  });
-  assert.deepEqual(asked, ["g3c"]);
-  assert.deepEqual(snapshot(s), { scenario: "g4", selected: { g3: "c", g4: "a" }, locked: {} });
-  const forged = tab(payload({ selected: { g3: "b", g4: "c" }, locked: { g3: "b", g4: "zz" } }));
-  assert.deepEqual(snapshot(restoreSession(SCENARIOS, forged.store, anyLine)), { scenario: "g3", selected: { g3: "b", g4: "c" }, locked: { g3: "b" } });
-});
-
-test("a restored Game 4 lock is checked against the Game 3 line it was built on", () => {
-  const { store } = tab(payload({ selected: { g3: "b", g4: "b" }, locked: { g3: "b", g4: "b" } }));
-  const seen: string[] = [];
-  restoreSession(SCENARIOS, store, (s, scenario, branch) => {
-    seen.push(`${scenario}${branch} after ${s.locked.get("g3") ?? "nothing"}`);
-    return true;
-  });
-  assert.deepEqual(seen, ["g3b after nothing", "g4b after b"]);
-});
-
-test("re-locking a different Game 3 line clears the Game 4 lock and the Game 4 selection every time", () => {
-  for (const [first, second] of [["b", "a"], ["a", "b"]]) {
-    const s = openSession(SCENARIOS);
-    selectBranch(s, first);
-    assert.deepEqual(lockCurrent(s), []);
-    switchScenario(s, "g4");
-    selectBranch(s, "b");
-    assert.deepEqual(lockCurrent(s), []);
-    switchScenario(s, "g3");
-    assert.deepEqual(lockCurrent(s), [], "the same line again changes nothing");
-    assert.equal(s.locked.get("g4"), "b");
-    selectBranch(s, second);
-    assert.deepEqual(lockCurrent(s), ["g4"]);
-    assert.deepEqual(snapshot(s), { scenario: "g3", selected: { g3: second, g4: "a" }, locked: { g3: second } });
-  }
-});
-
-test("a first Game 3 lock also clears a Game 4 line that was only picked on the default preview", () => {
-  const s = openSession(SCENARIOS);
-  switchScenario(s, "g4");
-  selectBranch(s, "c");
-  switchScenario(s, "g3");
-  assert.deepEqual(lockCurrent(s), ["g4"]);
-  assert.equal(s.selected.get("g4"), "a");
-  const clean = openSession(SCENARIOS);
-  assert.deepEqual(lockCurrent(clean), []);
-});
-
-test("Reset returns the series to its opening state and forgets the saved copy", () => {
-  const { store: backing, raw } = tab();
-  const store = guardStore(() => backing);
-  const s = restoreSession(SCENARIOS, store, anyLine);
-  selectBranch(s, "b");
-  lockCurrent(s);
-  switchScenario(s, "g4");
-  selectBranch(s, "b");
-  lockCurrent(s);
-  saveSession(s, store);
-  assert.notEqual(raw(), null);
-  assert.equal(resetSession(s, store), null);
-  assert.ok(isPristine(s));
-  assert.equal(raw(), null);
-  assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
-});
-
 const refuses = (name: string) => () => {
   throw new DOMException("refused", name);
 };
 
-test("a tab whose storage is blocked still holds the draft in memory and says it is not saved", () => {
-  const store = guardStore(refuses("SecurityError"));
-  const s = restoreSession(SCENARIOS, store, anyLine);
-  assert.ok(isPristine(s));
-  assert.equal(store.failure, null, "nothing was written yet, so nothing is unsaved");
-  selectBranch(s, "b");
-  lockCurrent(s);
+const world = buildWorld();
+const custom = () => createNewSeries({ teamA: "verdant", teamB: "northgate", firstSide: "red", firstPick: "red" });
+
+test("a tab restores a custom game, non-default first pick, partial prefix, pins and selection together", () => {
+  const { store, raw } = tab();
+  const s = openSession(custom());
+  s.series = lockGame(autoDraftGame(s.series, world), s.series.teamB, { firstSide: "blue", firstPick: "red" });
+  const champion = s.series.finishedGames[0].actions[0].champion;
+  s.series = pinLine(applyAction(pinLine(s.series), champion));
+  s.line = "B";
   saveSession(s, store);
-  assert.equal(view(s), "g3bL");
-  assert.equal(store.failure, "blocked");
-  assert.equal(resetSession(s, store), "blocked");
-  assert.ok(isPristine(s));
-  assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
+  assert.equal(raw(), encodeLink(s.series, { line: "B" }));
+  assert.deepEqual(restoreSession(store), s);
 });
 
-test("a write that fails after a good read keeps the lock on screen and reports the tab as full", () => {
+test("a locked line survives a reload before a winner is chosen", () => {
+  const { store } = tab();
+  const s = openSession(autoDraftRemaining(restoreLine(STARTER_SERIES, "B"), world));
+  saveSession(s, store);
+  const restored = restoreSession(store);
+  assert.deepEqual(restored, s);
+  const next = lockGame(restored.series, s.series.teamB);
+  assert.equal(next.game?.number, 4);
+  assert.equal(next.finishedGames[2].winner, "blue");
+});
+
+test("opening someone else's link or rejecting it never overwrites a saved game", () => {
+  const { store, raw } = tab();
+  const s = openSession(applyAction(custom(), "Ferro"));
+  saveSession(s, store);
+  const saved = raw();
+  const link = encodeLink(STARTER_SERIES, { line: "B" });
+  const read = decodeLink(link);
+  assert.ok(read.ok);
+  assert.deepEqual(read.series, STARTER_SERIES);
+  assert.equal(decodeLink(link.slice(0, -3)).ok, false);
+  assert.deepEqual(restoreSession(store), s);
+  assert.equal(raw(), saved);
+});
+
+test("malformed or illegal saved data is discarded whole with no partial locks", () => {
+  for (const data of ["", "{not json", "[]", "null", "7", '{"v":1}', encodeLink(STARTER_SERIES).replace("red-Rune-MID", "red-Corvid-MID")]) {
+    const { store, raw } = tab(data);
+    assert.deepEqual(restoreSession(store), openSession());
+    assert.equal(raw(), null);
+  }
+});
+
+test("reset clears the tab and any previous pin selection", () => {
+  const { store: backing, raw } = tab();
+  const store = guardStore(() => backing);
+  const s = openSession(pinLine(custom()));
+  s.line = "A";
+  saveSession(s, store);
+  assert.equal(resetSession(s, store), null);
+  assert.equal(raw(), null);
+  assert.deepEqual(s, openSession());
+  assert.deepEqual(restoreSession(store), s);
+});
+
+test("a blocked tab still holds the draft in memory and reports a refused write or reset", () => {
+  const store = guardStore(refuses("SecurityError"));
+  const s = restoreSession(store);
+  assert.equal(store.failure, null);
+  s.series = applyAction(s.series, "Harrow");
+  saveSession(s, store);
+  assert.equal(store.failure, "blocked");
+  assert.equal(s.series.game?.actions.at(-1)?.champion, "Harrow");
+  assert.equal(resetSession(s, store), "blocked");
+  assert.deepEqual(s, openSession());
+});
+
+test("a quota error leaves the previous saved copy intact and retry saves the current draft", () => {
   const { store: backing, raw } = tab();
   let room = true;
   const store = guardStore(() => ({ ...backing, setItem: (k, v) => (room ? backing.setItem(k, v) : refuses("QuotaExceededError")()) }));
-  const s = restoreSession(SCENARIOS, store, anyLine);
-  selectBranch(s, "b");
+  const s = openSession(custom());
   saveSession(s, store);
-  assert.equal(store.failure, null);
   const kept = raw();
   room = false;
-  lockCurrent(s);
+  s.series = applyAction(s.series, "Gloam");
   saveSession(s, store);
-  assert.equal(view(s), "g3bL");
   assert.equal(store.failure, "full");
-  assert.equal(raw(), kept, "the older copy is still what a reload would read");
+  assert.equal(raw(), kept);
+  assert.notDeepEqual(restoreSession(store), s);
   room = true;
   saveSession(s, store);
   assert.equal(store.failure, null);
-  assert.equal(view(restoreSession(SCENARIOS, store, anyLine)), "g3bL");
+  assert.deepEqual(restoreSession(store), s);
 });
 
-test("a Reset that storage refuses reports it, because a reload brings the old lock back", () => {
+test("a reset refused by storage is visible because a reload brings the old draft back", () => {
   const { store: backing, raw } = tab();
   let blocked = false;
   const store = guardStore(() => (blocked ? refuses("SecurityError")() : backing));
-  const s = restoreSession(SCENARIOS, store, anyLine);
-  selectBranch(s, "b");
-  lockCurrent(s);
+  const s = openSession(custom());
   saveSession(s, store);
   const saved = raw();
   blocked = true;
-  assert.equal(resetSession(s, store), "blocked", "Reset must say the saved copy was not cleared");
-  assert.ok(isPristine(s));
-  assert.equal(store.failure, "blocked");
+  assert.equal(resetSession(s, store), "blocked");
   assert.equal(raw(), saved);
   blocked = false;
-  const reloaded = restoreSession(SCENARIOS, guardStore(() => backing), anyLine);
-  assert.equal(view(reloaded), "g3bL", "the reload brings back the lock Reset could not clear");
-  assert.equal(resetSession(reloaded, store), null);
-  assert.equal(store.failure, null);
-  assert.ok(isPristine(restoreSession(SCENARIOS, store, anyLine)));
+  assert.deepEqual(restoreSession(store), openSession(custom()));
+  assert.equal(resetSession(s, store), null);
+  assert.equal(raw(), null);
 });
 
-test("reading a blocked or empty tab writes nothing, so a fresh draft carries no warning", () => {
-  const blocked = guardStore(refuses("SecurityError"));
-  assert.ok(isPristine(restoreSession(SCENARIOS, blocked, anyLine)));
-  assert.equal(blocked.failure, null);
-  let writes = 0;
-  const { store: backing } = tab();
-  const counting = guardStore(() => ({ ...backing, setItem: (k, v) => void (writes++, backing.setItem(k, v)), removeItem: (k) => void (writes++, backing.removeItem(k)) }));
-  assert.ok(isPristine(restoreSession(SCENARIOS, counting, anyLine)));
-  assert.equal(writes, 0);
+test("reading a valid or empty tab writes nothing even with read-only storage", () => {
+  for (const data of [null, encodeLink(custom())]) {
+    const { store: backing, raw } = tab(data);
+    const store = guardStore(() => ({ ...backing, setItem: refuses("SecurityError"), removeItem: refuses("SecurityError") }));
+    assert.deepEqual(restoreSession(store), data ? openSession(custom()) : openSession());
+    assert.equal(store.failure, null);
+    assert.equal(raw(), data);
+  }
 });
 
-test("reloading a valid saved draft writes nothing, so a tab that refuses writes still shows it as saved", () => {
-  const { store: backing, raw } = tab();
-  const s = openSession(SCENARIOS);
-  selectBranch(s, "b");
-  lockCurrent(s);
-  switchScenario(s, "g4");
-  selectBranch(s, "b");
-  lockCurrent(s);
-  saveSession(s, backing);
-  const saved = raw();
-  let writes = 0;
-  const counting = guardStore(() => ({ ...backing, setItem: (k, v) => void (writes++, backing.setItem(k, v)), removeItem: (k) => void (writes++, backing.removeItem(k)) }));
-  assert.deepEqual(snapshot(restoreSession(SCENARIOS, counting, anyLine)), snapshot(s));
-  assert.equal(writes, 0);
-  assert.equal(raw(), saved);
-  const readOnly = guardStore(() => ({ ...backing, setItem: refuses("SecurityError") }));
-  assert.equal(view(restoreSession(SCENARIOS, readOnly, anyLine)), "g4bL");
-  assert.equal(readOnly.failure, null, "nothing needed saving, so nothing is unsaved");
-  const repaired = tab(payload({ selected: { g3: "z", g4: "b" } }));
-  const repairing = guardStore(() => ({ ...repaired.store, setItem: (k, v) => void (writes++, repaired.store.setItem(k, v)) }));
-  restoreSession(SCENARIOS, repairing, anyLine);
-  assert.equal(writes, 1, "a record that had to be repaired is still saved back");
-  assert.deepEqual(JSON.parse(repaired.raw()!).selected, { g3: "a", g4: "b" });
-});
-
-test("only storage refusals are absorbed; a programming error still surfaces", () => {
+test("only storage refusals are absorbed, programming errors surface", () => {
   const store = guardStore(() => {
     throw new TypeError("not a storage problem");
   });
   assert.throws(() => store.getItem(SESSION_KEY), TypeError);
-  assert.throws(() => saveSession(openSession(SCENARIOS), store), TypeError);
+  assert.throws(() => saveSession(openSession(), store), TypeError);
+});
+
+test("a named series retains locked pins through tab restore, including an empty comparison", () => {
+  const { store } = tab();
+  const named = createNewSeries({ teamA: "verdant", teamB: "northgate", firstSide: "red", firstPick: "red", nameA: "  Comets ", nameB: "Stars" });
+  const game = pinLine(autoDraftGame(pinLine(named), world));
+  saveSession(openSession(lockGame(game, named.teamA)), store);
+  const restored = restoreSession(store).series;
+  assert.deepEqual([restored.nameA, restored.nameB], ["Comets", "Stars"]);
+  assert.deepEqual(restored.finishedGames[0].pinnedLines, game.pinnedLines);
+});
+
+test("a tab written before labels and archived pins still opens", () => {
+  const { store } = tab("#series=1.verdant.northgate&draft=red.red&check=1owq2pc");
+  assert.deepEqual(restoreSession(store), openSession(custom()));
 });

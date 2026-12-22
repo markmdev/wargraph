@@ -1,12 +1,10 @@
 import { ROLES, ROLE_LABEL } from "./champions.ts";
 import { FLOOR } from "./cohort.ts";
-import { other, picksOf } from "./fearless.ts";
-import { THEM, US } from "./history.ts";
+import { DRAFT_ORDER, other, picksOf } from "./fearless.ts";
 import { DRAGON_CLASSES, goldText } from "./macro.ts";
-import { PATCH, type Scenario } from "./scenario.ts";
-import { alternativeTo, bandOf, COMFORT_GAMES, gameLabel, lineCost, lineText, replyBand, type BranchEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
-
-export const SOURCE_LABEL = "Simulated series";
+import { teamLabel } from "./names.ts";
+import { BEST_OF, score, seriesTeamName, sideTeam } from "./scenario.ts";
+import { lineLabel, bandOf, COMFORT_GAMES, gameLabel, lineCost, lineText, replyBand, type LineEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
 
 export interface Dossier {
   body: string;
@@ -16,138 +14,133 @@ export interface Dossier {
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const SCRIM = "Needs a scrim";
 
-export function dragonLabels(s: Scenario): Record<string, string> {
-  const usSide = s.game.us;
-  const label = (side: "blue" | "red") => `${side === usSide ? US : THEM} (${side})`;
+const names = ({ series }: Room) => ({ us: esc(seriesTeamName(series, series.teamA)), them: esc(seriesTeamName(series, series.teamB)) });
+
+export function dragonLabels({ game, series }: Room): Record<string, string> {
+  const label = (side: "blue" | "red") => `${seriesTeamName(series, sideTeam(game, side).id)} (${side})`;
   return { blue: label("blue"), red: label("red"), neither: "Neither by 14:00" };
 }
 
-function poolTable(next: PoolColumn): string {
+function poolTable(next: PoolColumn, room: Room): string {
   const title = esc(gameLabel(next.game, next.conditional));
+  const { us, them } = names(room);
   const list = (xs: string[]) => (xs.length ? xs.map(esc).join(", ") : "<em>none left</em>");
   const rows = ROLES.map((r) => `<tr><th>${ROLE_LABEL[r]}</th><td>${list(next.cells[r].us)}</td><td>${list(next.cells[r].them)}</td></tr>`).join("");
-  return `<div class="wide"><table class="pools-t"><tr><th>Role</th><th>${title} · ${esc(US)}</th><th>${title} · ${esc(THEM)}</th></tr>${rows}</table></div>`;
+  return `<div class="wide"><table class="pools-t"><tr><th>Role</th><th>${title} · ${us}</th><th>${title} · ${them}</th></tr>${rows}</table></div>`;
 }
 
-function goldBlock(e: BranchEval, room: Room): string {
+function goldBlock(e: LineEval, room: Room): string {
   const g = e.macro.gold;
   const b = room.baseline.gold;
   if (!g || !b) return "";
   const cells = [6, 10, 14].map((m) => `<td>${goldText(g.median[m])} <small>(${goldText(g.lo[m])} to ${goldText(g.hi[m])})</small></td>`).join("");
   const base = [6, 10, 14].map((m) => `<td>${goldText(b.median[m])}</td>`).join("");
-  return `<p>14-minute earned gold difference for ${esc(US)} (cumulative earned gold, not wallet gold), median and middle half, rounded to 50 gold:</p>
-    <table><tr><th></th><th>6:00</th><th>10:00</th><th>14:00</th></tr><tr><th>This cohort</th>${cells}</tr><tr><th>All ${room.scenario.game.us}-side games</th>${base}</tr></table>`;
+  return `<p>Gold difference for ${names(room).us} (gold earned, not gold held). The typical game, with the middle half of games in brackets:</p>
+    <table><tr><th></th><th>6:00</th><th>10:00</th><th>14:00</th></tr><tr><th>Similar drafts</th>${cells}</tr><tr><th>All ${room.us}-side games</th>${base}</tr></table>`;
 }
 
-function macroBlock(e: BranchEval, room: Room): string {
+function macroBlock(e: LineEval, room: Room): string {
   if (!e.supported || !e.macro.bands) {
-    return `<p class="refused"><strong>Needs a scrim · off support.</strong> The macro band and gold curve are withheld for this line. The opponent answer above is a separate synthetic policy output and is still shown.</p><ul>${e.refusals.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+    return `<p class="refused"><strong>${SCRIM}.</strong> No first-dragon band or gold curve is quoted for this line.</p>`;
   }
-  const labels = dragonLabels(room.scenario);
+  const labels = dragonLabels(room);
   const rows = DRAGON_CLASSES.map((k) => {
     const [lo, hi] = e.macro.bands![k];
     const [blo, bhi] = room.baseline.bands![k];
     return `<tr><th>${esc(labels[k])}</th><td>${lo}–${hi}%</td><td>${blo}–${bhi}%</td></tr>`;
   }).join("");
-  return `<p>First Dragon by 14:00 in similar simulated drafts: <strong>${esc(e.macro.label)}</strong>, ${e.macro.nBand} games, at least ${FLOOR.series} series and ${FLOOR.opponents} opponents, no series above 10%.</p>
-    <table><tr><th>Outcome</th><th>This cohort</th><th>All ${room.scenario.game.us}-side games</th></tr>${rows}</table>
-    ${goldBlock(e, room)}
-    <p class="note">Descriptive, simulated cohort, not a causal effect. Prepare the 6:00, 10:00 and 14:00 checkpoints for this pattern; it does not predict the series.</p>`;
+  return `<p>Who takes the first dragon by 14:00 in similar simulated drafts: <strong>${esc(e.macro.label)}</strong>, ${e.macro.nBand} games from at least ${FLOOR.series} series and ${FLOOR.opponents} opponents.</p>
+    <table><tr><th>Outcome</th><th>Similar drafts</th><th>All ${room.us}-side games</th></tr>${rows}</table>
+    ${goldBlock(e, room)}`;
 }
 
-function costBlock(room: Room, chosen: BranchEval, others: BranchEval[], locked: BranchEval | null): string {
-  const cost = lineCost(room, chosen, alternativeTo([chosen, ...others], chosen, locked?.branch.id ?? null));
+function costBlock(room: Room, chosen: LineEval, other: LineEval): string {
+  const cost = lineCost(room, chosen, other);
   const sides = [cost.selected, cost.alternative];
-  const title = (c: CostSide) => `Branch ${c.eval.branch.letter} · ${esc(c.eval.branch.name)}`;
+  const { us, them } = names(room);
   const row = (label: string, cell: (c: CostSide) => string) => `<tr><th>${label}</th>${sides.map((c) => `<td>${cell(c)}</td>`).join("")}</tr>`;
-  const left = (names: string[], verb: string, gone: string[]) => `${names.length} left${gone.length ? ` · ${verb} ${gone.map(esc).join(", ")}` : ""}`;
-  const next = cost.game === null ? "" : gameLabel(cost.game, cost.conditional);
-  const poolRows = cost.game === null ? "" : row(`${esc(next)} · ${esc(US)} comfort picks`, (c) => left(c.usLeft, "spends", c.usSpent)) + row(`${esc(next)} · ${esc(THEM)} comfort picks`, (c) => left(c.themLeft, "loses", c.themLost));
-  const dragon = (c: CostSide) => (c.dragon ? bandOf(c.dragon) : `Withheld · needs a scrim${c.eval.refusals.length ? `: ${c.eval.refusals.map(esc).join("; ")}` : ""}`);
-  return `<section data-field="cost"><h3>What Branch ${chosen.branch.letter} costs · against Branch ${cost.alternative.eval.branch.letter}${locked && locked.branch.id === cost.alternative.eval.branch.id ? ", the locked line" : ""}</h3>
-    <table><tr><th></th>${sides.map((c) => `<th>${title(c)}</th>`).join("")}</tr>
-      ${row(`${esc(THEM)} answer`, (c) => c.reply.map((r) => `${esc(r.champion)} ${replyBand(r)}`).join(", "))}
+  const left = (kept: string[], verb: string, gone: string[]) => `${kept.length} left${gone.length ? `, ${verb} ${gone.map(esc).join(", ")}` : ""}`;
+  const next = cost.game === null ? "" : esc(gameLabel(cost.game, cost.conditional));
+  const poolRows = cost.game === null ? "" : row(`${next} · ${us} comfort picks`, (c) => left(c.usLeft, "spends", c.usSpent)) + row(`${next} · ${them} comfort picks`, (c) => left(c.themLeft, "loses", c.themLost));
+  return `<section data-field="cost"><h3>Next-game cost</h3>
+    <table><tr><th></th>${sides.map((c) => `<th>${lineLabel(c.eval)}</th>`).join("")}</tr>
+      ${row(`${them} answer`, (c) => c.reply.map((r) => `${esc(r.champion)} ${replyBand(r)}`).join(", "))}
       ${poolRows}
-      ${row(`${esc(US)} first dragon by 14:00`, dragon)}
+      ${row(`${us} first dragon by 14:00`, (c) => (c.dragon ? bandOf(c.dragon) : SCRIM))}
     </table>
-    <p class="note">A comfort pick has ${COMFORT_GAMES}+ games in its role. A line spends the comfort picks it locks that the other line would leave legal. Dragon bands describe similar simulated drafts, not a causal effect.</p></section>`;
+    <p class="note">A comfort pick has ${COMFORT_GAMES}+ games in its role. A line spends the comfort picks it locks that the other line would leave legal.</p></section>`;
 }
 
-export const laterGameNote = (game: number) => `Game ${game + 2} is not projected from Game ${game}: it depends on the Game ${game + 1} draft, which continues from the line locked here.`;
+export const laterGameNote = (game: number) => `Game ${game + 2} depends on the Game ${game + 1} draft.`;
 
-export function buildDossier(room: Room, chosen: BranchEval, others: BranchEval[], locked: BranchEval | null): Dossier {
-  const s = room.scenario;
-  const refusals = [
-    ...(chosen.supported ? [] : chosen.refusals.map((r) => `Your line (${chosen.branch.letter} · ${chosen.branch.name}): ${r}`)),
-    ...others.filter((o) => !o.supported).flatMap((o) => o.refusals.map((r) => `Branch ${o.branch.letter} · ${o.branch.name}: ${r}`)),
-  ];
-  const line = chosen.projection.line;
-  const isLocked = locked?.branch.id === chosen.branch.id;
-  const lockedOther = locked && !isLocked
-    ? `<section><h3>Locked Game ${s.game.number} line</h3><p class="line" data-field="locked">Branch ${locked.branch.letter} · ${esc(locked.branch.name)}: ${esc(lineText(locked.projection.line))}</p><p class="note">This is the locked line. The rest of this dossier preps the line being previewed.</p></section>`
+export function buildDossier(room: Room, chosen: LineEval, others: LineEval[] = []): Dossier {
+  const { series, game, us } = room;
+  const team = names(room);
+  const causes = new Map<string, string[]>();
+  for (const line of [chosen, ...others]) for (const cause of line.refusals) causes.set(cause, [...(causes.get(cause) ?? []), lineLabel(line)]);
+  const refusals = [...causes.keys()];
+  const seats = [series.teamA, series.teamB].map((id) => teamLabel(series, id));
+  const renamed = seats.some((seat) => seat.roster);
+  const rosters = renamed
+    ? `<p class="rosters" data-field="rosters">${seats.map((seat) => esc(seat.roster ? `${seat.name} (${seat.roster} roster)` : seat.name)).join(" vs ")}. The names are labels. Picks and numbers come from the invented rosters.</p>`
     : "";
-  const carried = s.basis ? `<p class="note" data-field="basis">Continuing from locked Game ${s.prior[s.prior.length - 1].number} · ${esc(s.basis)}</p>` : "";
-  const their = picksOf(chosen.projection.actions, other(s.game.us)).map((a) => `${a.champion} (${ROLE_LABEL[a.role!]})`);
-  const vault = s.prior.flatMap((g) => picksOf(g.actions).map((a) => a.champion));
-  const usSide = s.game.us;
+  const line = chosen.projection.line;
+  const set = chosen.actions.length;
+  const their = picksOf(chosen.projection.actions, other(us)).map((a) => `${a.champion} (${ROLE_LABEL[a.role!]})`);
   const alternatives = others
-    .map((o) => `<li><strong>Branch ${o.branch.letter} · ${esc(o.branch.name)}</strong>: ${esc(lineText(o.projection.line))} — ${o.supported ? `supported, ${usSide} first dragon ${bandOf(o.macro.bands![usSide])}` : "needs a scrim · off support"}</li>`)
+    .map((o) => `<li><strong>${lineLabel(o)}</strong> · ${esc(lineText(o.projection.line))} — ${o.supported ? `${us} first dragon ${bandOf(o.macro.bands![us])}` : SCRIM.toLowerCase()}</li>`)
     .join("");
   const next = chosen.pools.next;
-  const banBack = next ? `Bans do not carry: ${esc(s.ban)} was banned in Game ${s.game.number} and is legal again in Game ${next.game}.` : "";
-  const after = !next
-    ? ""
-    : next.conditional
-      ? `Game ${next.game} happens only if the series is 2–2 after Game ${s.game.number} (${room.world.g5.band} of similar Bo5 series that reached Game 4, ${room.world.g5.nBand} series).`
-      : `Game ${next.game} will be played. ${laterGameNote(s.game.number)}`;
+  const after = !next ? "" : next.game === BEST_OF
+    ? `Game ${next.game} happens only if the series is tied after Game ${game.number} (${room.world.g5.band} of the ${room.world.g5.nBand} simulated series that reached Game ${game.number}).`
+    : next.conditional ? `Game ${next.game} happens only if neither team has three wins after Game ${game.number}.`
+    : `Game ${next.game} will be played. ${laterGameNote(game.number)}`;
   const body = `
-<article class="dossier-doc" data-source="${esc(SOURCE_LABEL)}">
+<article class="dossier-doc">
   <header>
-    <div class="kicker">WARGRAPH · Series prep dossier</div>
-    <h2>${esc(US)} vs ${esc(THEM)} · Bo5 Full Fearless · Game ${s.game.number}, series ${s.score[0]}–${s.score[1]}</h2>
-    <div class="meta">Patch ${esc(PATCH)} · ${esc(s.seat)} (${esc(s.selection)}) · Evidence source: <strong>${esc(SOURCE_LABEL)}</strong></div>
+    <div class="kicker">WARGRAPH prep dossier</div>
+    <h2>${team.us} vs ${team.them}</h2>
+    ${rosters}
+    <div class="meta">Game ${game.number} of a Fearless best-of-five, series ${score(series).join("–")}. ${team.us} on ${us} side, ${game.firstPick} picks first.</div>
   </header>
-  ${carried}
-  ${lockedOther}
-  <section><h3>Your selected line · ${isLocked ? "locked" : "preview, not locked"}</h3>
-    <p class="line" data-field="line">Branch ${chosen.branch.letter} · ${esc(chosen.branch.name)}: ${esc(lineText(line))}</p>
-    <p>${line.map(([n, r], i) => `${i < 2 ? "Now" : "Later"} · ${ROLE_LABEL[r]} ${esc(n)}`).join(" · ")}</p>
-    ${chosen.projection.fallbacks.length ? `<p>Fallbacks already applied: ${chosen.projection.fallbacks.map(esc).join("; ")}</p>` : ""}
-    <p>Status: <strong>${chosen.supported ? "Supported · within the release floor" : "Needs a scrim · off support"}</strong></p>
+  <section><h3>${lineLabel(chosen)}</h3>
+    <p class="line" data-field="line">${esc(lineText(line))}</p>
+    <p>${line.map(([n, r]) => `${ROLE_LABEL[r]} ${esc(n)}`).join(" · ")}</p>
+    <p class="note">${set === DRAFT_ORDER.length ? `All ${set} steps set.` : `${set} of ${DRAFT_ORDER.length} steps set, the rest projected.`}</p>
   </section>
-  <section><h3>Opponent answer · synthetic policy</h3>
-    <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${replyBand(c)}`).join(" · ")}</p>
-    <p>Projected ${esc(THEM)} Game ${s.game.number} picks: ${their.map(esc).join(", ")}</p>
+  <section><h3>Opponent answer</h3>
+    <p>${chosen.projection.response.map((c) => `${esc(c.champion)} ${replyBand(c)}`).join(" · ") || "All opponent picks are in."}</p>
+    <p>Projected ${team.them} Game ${game.number} picks: ${their.map(esc).join(", ")}</p>
   </section>
-  ${costBlock(room, chosen, others, locked)}
-  <section><h3>Alternatives</h3><ul data-field="alternatives">${alternatives}</ul></section>
+  ${others.length ? costBlock(room, chosen, others[0]) : ""}
+  ${alternatives ? `<section><h3>Alternatives</h3><ul data-field="alternatives">${alternatives}</ul></section>` : ""}
   <section data-field="pools"><h3>Comfort picks left by role</h3>
-    <p>Fearless locks every pick from Games 1–${s.game.number} for both teams. ${banBack} ${after}</p>
-    ${next ? poolTable(next) : ""}
+    <p>Fearless locks every pick for both teams. Bans expire after each game. ${after}</p>
+    ${next ? poolTable(next, room) : ""}
   </section>
-  <section><h3>Macro consequence · First Dragon &amp; 14m Gold</h3>${macroBlock(chosen, room)}</section>
-  <section><h3>Refusals</h3><ul data-field="refusals">${refusals.length ? refusals.map((r) => `<li>${esc(r)}</li>`).join("") : "<li>None</li>"}</ul></section>
-  <section><h3>Fearless vault · ${vault.length} picks</h3><p>${vault.map(esc).join(", ")}</p></section>
-  <footer>Invented teams, champions and games. No match data, no Riot assets.</footer>
+  <section><h3>First dragon and gold at 14:00</h3>${macroBlock(chosen, room)}</section>
+  ${refusals.length ? `<section><h3>${SCRIM}</h3><ul data-field="refusals">${refusals.map((r) => `<li>${esc(r)}. <small>${causes.get(r)!.join(", ")}</small></li>`).join("")}</ul></section>` : ""}
+  ${room.locks.size ? `<section><h3>Fearless vault · ${room.locks.size} picks</h3><p>${[...room.locks].map(esc).join(", ")}</p></section>` : ""}
+  <footer>Invented ${renamed ? "rosters" : "teams"}, champions and games. The figures describe similar simulated drafts; they are not a prediction or a causal effect.</footer>
 </article>`;
-  const document = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WARGRAPH series prep · Game ${s.game.number}</title><style>${PRINT_CSS}</style></head><body>${body}</body></html>`;
-  return { body, document, filename: `wargraph-series-prep-g${s.game.number}-branch-${chosen.branch.id}.html`, refusals };
+  const document = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>WARGRAPH series prep · Game ${game.number}</title><style>${PRINT_CSS}</style></head><body>${body}</body></html>`;
+  return { body, document, filename: `wargraph-series-prep-g${game.number}-${chosen.letter ?? "draft"}.html`, refusals };
 }
 
 const PRINT_CSS = `
-body{margin:0;background:#f4f2ee;color:#121417;font:14px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
-.dossier-doc{max-width:860px;margin:32px auto;background:#fff;padding:40px 48px;border:1px solid #d9d5cd}
-.kicker{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.14em;text-transform:uppercase;color:#7a756b}
-h2{font-size:22px;margin:10px 0 6px}
-h3{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:#7a756b;margin:24px 0 8px}
-.meta strong{border:1px solid #c98a12;color:#8a5a00;padding:1px 6px;white-space:nowrap}
-.line{font-size:18px;font-weight:600}
+body{margin:0;background:#fff;color:#141414;font:14px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
+.dossier-doc{max-width:820px;margin:0 auto;padding:40px 32px}
+.kicker{font-size:12px;font-weight:600;color:#666}
+h2{font-size:24px;line-height:1.2;margin:6px 0}
+h3{font-size:16px;font-weight:650;margin:28px 0 8px;padding-top:14px;border-top:1px solid #e4e4e4}
+.meta,.rosters{color:#555}
+.line{font-size:20px;font-weight:650}
 .wide{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #ebe7e0;vertical-align:top}
-small{color:#6b665d}
-ul{padding-left:18px;margin:0}.note,footer{color:#6b665d;font-size:12.5px}footer{margin-top:28px}
-.refused strong{color:#9a4a00}
-@media (max-width:600px){.dossier-doc{margin:0;padding:20px 16px}table{font-size:12px}th,td{padding:4px 5px}}
-@media print{body{background:#fff}.dossier-doc{border:0;margin:0}.wide{overflow:visible}}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e9e9e9;vertical-align:top}
+small{color:#666}
+ul{padding-left:18px;margin:0}.note,footer{color:#666;font-size:12px}footer{margin-top:28px}
+@media (max-width:600px){.dossier-doc{padding:20px 16px}table{font-size:12px}th,td{padding:4px 5px}}
+@media print{.dossier-doc{padding:0}.wide{overflow:visible}}
 `;

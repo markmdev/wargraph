@@ -1,10 +1,10 @@
 import { CHAMPIONS, ROLES, ROLE_LABEL, playsRole, type Role } from "./champions.ts";
 import { bandText, bucketCount } from "./cohort.ts";
-import { DRAFT_ORDER, checkDraft, legalNow, locksBefore, other, picksOf, stepAt, type Action, type Side, type Verdict } from "./fearless.ts";
-import { buildHistory, THEM, US, type History, type HistoryGame } from "./history.ts";
-import { baselineCohort, macroCohort, type MacroCohort } from "./macro.ts";
-import { fitPolicy, predictPick, teamRate, type Candidate, type Policy } from "./policy.ts";
-import { futureGames, PATCH, sideTeam, type Branch, type Scenario } from "./scenario.ts";
+import { assertDraft, DRAFT_ORDER, legalNow, locksBefore, other, picksOf, stepAt, type Action, type Side } from "./fearless.ts";
+import { buildHistory, type History, type HistoryGame } from "./history.ts";
+import { baselineCohort, macroCohort, thinCohortCause, type MacroCohort } from "./macro.ts";
+import { fitPolicy, openRoles, predictPick, teamRate, type Candidate, type Policy } from "./policy.ts";
+import { futureGames, PATCH, seriesTeamName, sideTeam, type CurrentGame, type PinnedLine, type SeriesState } from "./scenario.ts";
 
 export const COMFORT_GAMES = 10;
 
@@ -18,7 +18,9 @@ export interface World {
 
 export interface Room {
   world: World;
-  scenario: Scenario;
+  series: SeriesState;
+  game: CurrentGame;
+  us: Side;
   locks: Set<string>;
   baseline: MacroCohort;
 }
@@ -34,12 +36,6 @@ function playedCounts(games: readonly HistoryGame[]): Record<string, Record<Role
     }
   }
   return out;
-}
-
-export function offEvidence(world: World, line: readonly [string, Role][]): string[] {
-  return line
-    .filter(([n, r]) => (world.played[US]?.[r]?.[n] ?? 0) < COMFORT_GAMES)
-    .map(([n, r]) => `${US} has fewer than ${COMFORT_GAMES} games of ${n} in ${ROLE_LABEL[r].toLowerCase()}`);
 }
 
 function comfortPools(played: Record<string, Record<Role, Record<string, number>>>): Record<string, Record<Role, string[]>> {
@@ -72,30 +68,24 @@ export function buildWorld(): World {
   return { history, policy: fitPolicy(history.games), pools: comfortPools(played), played, g5: gameFiveRate(history.games) };
 }
 
-export function openRoom(world: World, scenario: Scenario): Room {
-  return { world, scenario, locks: locksBefore(scenario.prior, scenario.game.number), baseline: baselineCohort(world.history.games, scenario.game.us) };
+export function openRoom(world: World, series: SeriesState): Room {
+  const game = series.game ?? series.finishedGames[series.finishedGames.length - 1];
+  const us = game.blueTeam === series.teamA ? "blue" : "red";
+  return { world, series, game, us, locks: locksBefore(series.finishedGames, game.number), baseline: baselineCohort(world.history.games, us) };
 }
 
-export interface LinePlan {
-  now: [string, Role][];
-  later: { role: Role; prefer: string[] }[];
-}
+export type Answer = Omit<Candidate, "p"> & { p: number | null };
 
 export interface Projection {
   actions: Action[];
-  response: Candidate[];
+  response: Answer[];
+  responseStep: number | null;
   line: [string, Role][];
-  fallbacks: string[];
-  verdict: Verdict;
-}
-
-function openRoles(actions: readonly Action[], side: Side): Role[] {
-  return ROLES.filter((r) => !actions.some((a) => a.kind === "pick" && a.side === side && a.role === r));
 }
 
 export function banFor(room: Room, actions: Action[], side: Side): string {
   const target = other(side);
-  const team = sideTeam(room.scenario, target);
+  const team = sideTeam(room.game, target).id;
   const legal = legalNow(actions, room.locks);
   let best: [string, number] | null = null;
   for (const role of openRoles(actions, target)) {
@@ -111,48 +101,29 @@ export function banFor(room: Room, actions: Action[], side: Side): string {
   return fallback;
 }
 
-export function project(room: Room, plan: LinePlan): Projection {
-  const { scenario: s, world, locks } = room;
-  const actions: Action[] = s.game.actions.map((a) => ({ ...a }));
-  const us = s.game.us;
-  const fallbacks: string[] = [];
-  const line: [string, Role][] = [];
-  let response: Candidate[] | null = null;
-  let later = 0;
-  for (let i = actions.length; i < DRAFT_ORDER.length; i++) {
-    const step = stepAt(i, s.game.firstPick);
+export function project(room: Room, line?: PinnedLine): Projection {
+  const { world, game, us, locks } = room;
+  const actions = [...(line?.actions ?? game.actions)];
+  assertDraft(actions, game.firstPick, locks);
+  let response: Answer[] = [];
+  let responseStep: number | null = null;
+  while (actions.length < DRAFT_ORDER.length) {
+    const step = stepAt(actions.length, game.firstPick);
     if (step.kind === "ban") {
-      actions.push({ kind: "ban", side: step.side, champion: banFor(room, actions, step.side) });
+      actions.push({ ...step, champion: banFor(room, actions, step.side) });
       continue;
     }
-    if (step.side !== us) {
-      const ranked = predictPick(world.policy, { team: sideTeam(s, step.side), side: step.side, patch: PATCH, actions, legal: legalNow(actions, locks) });
-      if (!response && line.length >= plan.now.length) response = ranked.slice(0, 5);
-      actions.push({ kind: "pick", side: step.side, champion: ranked[0].champion, role: ranked[0].role });
-      continue;
+    const team = sideTeam(game, step.side).id;
+    const ranked = predictPick(world.policy, { team, side: step.side, patch: PATCH, actions, legal: legalNow(actions, locks) });
+    const supported = (c: Candidate) => world.pools[team][c.role].includes(c.champion);
+    if (step.side !== us && responseStep === null) {
+      responseStep = actions.length;
+      response = ranked.slice(0, 5).map((c) => ({ ...c, p: supported(c) ? c.p : null }));
     }
-    if (line.length < plan.now.length) {
-      const [champion, role] = plan.now[line.length];
-      actions.push({ kind: "pick", side: us, champion, role });
-      line.push([champion, role]);
-      continue;
-    }
-    const slot = plan.later[later++];
-    if (!slot) throw new Error("The plan has fewer picks than the draft needs");
-    const legal = legalNow(actions, locks);
-    const played = world.played[US][slot.role];
-    const anyFit = CHAMPIONS.filter((c) => playsRole(c.name, slot.role) !== "off").map((c) => c.name).sort((x, y) => (played[y] ?? 0) - (played[x] ?? 0) || x.localeCompare(y));
-    const pool = [...new Set([...slot.prefer, ...world.pools[US][slot.role], ...anyFit])];
-    const choice = pool.find(legal);
-    if (!choice) throw new Error(`No legal ${slot.role} left for the plan`);
-    if (choice !== slot.prefer[0]) {
-      const gone = actions.find((a) => a.champion === slot.prefer[0]);
-      fallbacks.push(`${slot.prefer[0]} gone (${!gone ? "locked" : gone.kind === "ban" ? "projected ban" : "taken"}) → ${choice}`);
-    }
-    actions.push({ kind: "pick", side: us, champion: choice, role: slot.role });
-    line.push([choice, slot.role]);
+    const { champion, role } = ranked.find(supported) ?? ranked[0];
+    actions.push({ ...step, champion, role });
   }
-  return { actions, response: response ?? [], line, fallbacks, verdict: checkDraft(actions, s.game.firstPick, locks) };
+  return { actions, response, responseStep, line: picksOf(actions, us).map((a) => [a.champion, a.role!]) };
 }
 
 export interface PoolCell {
@@ -171,22 +142,23 @@ export interface Pools {
   next: PoolColumn | null;
 }
 
-function pools(room: Room, completed: readonly Action[]): Pools {
-  const { world, scenario: s } = room;
+function pools(room: Room, prefix: readonly Action[], completed: readonly Action[]): Pools {
+  const { world, series: s, game } = room;
   const column = (game: number, conditional: boolean, gone: Set<string>): PoolColumn => ({
     game,
     conditional,
-    cells: Object.fromEntries(ROLES.map((r) => [r, { us: world.pools[US][r].filter((n) => !gone.has(n)), them: world.pools[THEM][r].filter((n) => !gone.has(n)) }])) as Record<Role, PoolCell>,
+    cells: Object.fromEntries(ROLES.map((r) => [r, { us: world.pools[s.teamA][r].filter((n) => !gone.has(n)), them: world.pools[s.teamB][r].filter((n) => !gone.has(n)) }])) as Record<Role, PoolCell>,
   });
   const next = futureGames(s)[0];
   return {
-    now: column(s.game.number, false, new Set([...room.locks, ...s.game.actions.map((a) => a.champion)])),
+    now: column(game.number, false, new Set([...room.locks, ...prefix.map((a) => a.champion)])),
     next: next ? column(next.number, next.conditional, new Set([...room.locks, ...picksOf(completed).map((a) => a.champion)])) : null,
   };
 }
 
-export interface BranchEval {
-  branch: Branch;
+export interface LineEval {
+  letter: string | null;
+  actions: readonly Action[];
   projection: Projection;
   macro: MacroCohort;
   supported: boolean;
@@ -194,25 +166,29 @@ export interface BranchEval {
   refusals: string[];
 }
 
-export function evaluateBranch(room: Room, branch: Branch): BranchEval {
-  const projection = project(room, { now: branch.now, later: branch.later });
-  const macro = macroCohort(room.world.history.games, projection.actions, room.scenario.game.us);
-  const evidence = offEvidence(room.world, projection.line);
-  const supported = projection.verdict.legal && macro.floor.pass && evidence.length === 0;
-  const refusals = [...projection.verdict.reasons, ...(macro.floor.pass ? [] : [`${macro.label}: ${macro.floor.reasons[0]}`]), ...evidence];
-  return { branch, projection, macro, supported, pools: pools(room, projection.actions), refusals };
+export function evaluateLine(room: Room, line?: PinnedLine): LineEval {
+  const { world, game, us } = room;
+  const actions = line?.actions ?? game.actions;
+  const projection = project(room, line);
+  const cohort = macroCohort(world.history.games, projection.actions, us);
+  const refusals = cohort.floor.pass ? [] : [thinCohortCause(cohort.key)];
+  for (const a of picksOf(projection.actions)) {
+    const team = sideTeam(game, a.side);
+    const role = a.role!;
+    if ((world.played[team.id][role][a.champion] ?? 0) < COMFORT_GAMES) {
+      refusals.push(`${seriesTeamName(room.series, team.id)} has fewer than ${COMFORT_GAMES} games of ${a.champion} in ${ROLE_LABEL[role].toLowerCase()}`);
+    }
+  }
+  const supported = refusals.length === 0;
+  const macro = supported ? cohort : { ...cohort, rates: null, bands: null, gold: null };
+  return { letter: line?.letter ?? null, actions, projection, macro, supported, pools: pools(room, actions, projection.actions), refusals };
 }
 
-export function alternativeTo(evals: readonly BranchEval[], selected: BranchEval, locked: string | null): BranchEval {
-  const others = evals.filter((e) => e.branch.id !== selected.branch.id);
-  const alternative = others.find((e) => e.branch.id === locked) ?? others.find((e) => e.supported) ?? others[0];
-  if (!alternative) throw new Error("A line needs another line to be compared against");
-  return alternative;
-}
+export const lineLabel = (line: LineEval) => line.letter ? `Line ${line.letter}` : "Current draft";
 
 export interface CostSide {
-  eval: BranchEval;
-  reply: Candidate[];
+  eval: LineEval;
+  reply: Answer[];
   usLeft: string[];
   usSpent: string[];
   themLeft: string[];
@@ -225,20 +201,24 @@ export interface LineCost {
   conditional: boolean;
   selected: CostSide;
   alternative: CostSide;
+  delta: {
+    usLeft: number | null;
+    themLeft: number | null;
+    firstDragonPP: number | null;
+    gold14: number | null;
+  };
 }
-
-export const REPLY_SHOWN = 3;
 
 export const comfortLeft = (column: PoolColumn | null, team: "us" | "them") => (column ? [...new Set(ROLES.flatMap((r) => column.cells[r][team]))] : []);
 
-export function lineCost(room: Room, selected: BranchEval, alternative: BranchEval): LineCost {
-  const us = room.scenario.game.us;
-  const side = (e: BranchEval, against: BranchEval): CostSide => {
+export function lineCost(room: Room, selected: LineEval, alternative: LineEval): LineCost {
+  const us = room.us;
+  const side = (e: LineEval, against: LineEval): CostSide => {
     const usLeft = comfortLeft(e.pools.next, "us");
     const themLeft = comfortLeft(e.pools.next, "them");
     return {
       eval: e,
-      reply: e.projection.response.slice(0, REPLY_SHOWN),
+      reply: e.projection.response,
       usLeft,
       usSpent: comfortLeft(against.pools.next, "us").filter((n) => !usLeft.includes(n)),
       themLeft,
@@ -247,14 +227,26 @@ export function lineCost(room: Room, selected: BranchEval, alternative: BranchEv
     };
   };
   const next = selected.pools.next;
-  return { game: next?.game ?? null, conditional: next?.conditional ?? false, selected: side(selected, alternative), alternative: side(alternative, selected) };
+  const a = side(selected, alternative);
+  const b = side(alternative, selected);
+  return {
+    game: next?.game ?? null,
+    conditional: next?.conditional ?? false,
+    selected: a,
+    alternative: b,
+    delta: {
+      usLeft: next ? a.usLeft.length - b.usLeft.length : null,
+      themLeft: next ? a.themLeft.length - b.themLeft.length : null,
+      firstDragonPP: selected.macro.rates && alternative.macro.rates ? 100 * (selected.macro.rates[us] - alternative.macro.rates[us]) : null,
+      gold14: selected.macro.gold && alternative.macro.gold ? selected.macro.gold.median[14] - alternative.macro.gold.median[14] : null,
+    },
+  };
 }
 
 export const bandOf = ([lo, hi]: [number, number]) => `${lo}–${hi}%`;
 
-export function replyBand(c: Candidate): string {
-  const lo = Math.floor(c.p * 20) * 5;
-  return `${lo}–${lo + 5}%`;
+export function replyBand(c: Answer): string {
+  return c.p === null ? "Needs a scrim" : bandText(c.p);
 }
 
 export const gameLabel = (game: number, conditional: boolean) => (conditional ? `Game ${game}, if it happens` : `Game ${game}`);

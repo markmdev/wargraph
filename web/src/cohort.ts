@@ -15,7 +15,6 @@ export interface FloorCheck {
   outcomes: boolean;
   unique: boolean;
   pass: boolean;
-  reasons: string[];
 }
 
 export function floorCheck(units: readonly Unit[], classes: readonly string[]): FloorCheck {
@@ -34,14 +33,7 @@ export function floorCheck(units: readonly Unit[], classes: readonly string[]): 
     outcomes,
     unique: new Set(units.map((u) => u.key)).size === n,
   };
-  const reasons: string[] = [];
-  if (!check.games) reasons.push(`${bucketCount(n)} games, below the 50-game floor`);
-  if (!check.series) reasons.push(`${perSeries.size < 12 ? "fewer than 12" : perSeries.size} series, below the 12-series floor`);
-  if (!check.opponents) reasons.push(`fewer than 4 opponents`);
-  if (!check.dominance) reasons.push(`one series carries more than 10% of the cohort`);
-  if (!check.outcomes) reasons.push(`an outcome has fewer than 5 games on one side`);
-  if (!check.unique) reasons.push(`duplicate games in the cohort`);
-  return { ...check, pass: Object.values(check).every(Boolean), reasons };
+  return { ...check, pass: Object.values(check).every(Boolean) };
 }
 
 export function bucketCount(n: number): string {

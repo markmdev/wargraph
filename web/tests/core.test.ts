@@ -1,26 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHAMPIONS, champ } from "../src/champions.ts";
+import { CHAMPIONS, ROLES, champ } from "../src/champions.ts";
 import { bucketCount, floorCheck, type Unit } from "../src/cohort.ts";
-import { checkDraft, checkSeries, DRAFT_ORDER, locksBefore, resolveFirstSelection, selectionHolder, stepSide, type Action, type GameRecord, type Side } from "../src/fearless.ts";
-import { THEM, US } from "../src/history.ts";
+import { checkDraft, checkSeries, DRAFT_ORDER, locksBefore, stepSide, type Action, type GameRecord, type Side } from "../src/fearless.ts";
+import { STARTER_SERIES, autoDraftRemaining, lockGame, restoreLine } from "../src/series.ts";
 import { predictPick } from "../src/policy.ts";
-import { futureGames, SCENARIOS } from "../src/scenario.ts";
-import { buildWorld, evaluateBranch, openRoom } from "../src/warroom.ts";
+import { activeGame, futureGames } from "../src/scenario.ts";
+import { buildWorld, evaluateLine, openRoom } from "../src/warroom.ts";
 
 const world = buildWorld();
-const [S3, S4] = SCENARIOS;
+const S3 = STARTER_SERIES;
+const { teamA: US, teamB: THEM, finishedGames: PRIOR_GAMES } = S3;
+const G3 = activeGame(S3);
+const S4 = lockGame(autoDraftRemaining(restoreLine(S3, "A"), world), US);
 const room3 = openRoom(world, S3);
-const room4 = openRoom(world, S4);
-const BRANCHES = S3.branches;
-const PRIOR_GAMES = S3.prior;
-const CURRENT_GAME_BAN = S3.ban;
-const G3 = S3.game;
 
 function draft(firstPick: Side, names: string[]): Action[] {
+  const count = { red: 0, blue: 0 };
   return names.map((champion, i) => {
     const kind = DRAFT_ORDER[i].kind;
-    return kind === "pick" ? { kind, side: stepSide(i, firstPick), champion, role: champ(champion).role } : { kind, side: stepSide(i, firstPick), champion };
+    const side = stepSide(i, firstPick);
+    return kind === "pick" ? { kind, side, champion, role: ROLES[count[side]++] } : { kind, side, champion };
   });
 }
 
@@ -51,14 +51,13 @@ test("current-game bans never carry into the next game", () => {
   assert.equal(checkDraft(draft("blue", g2names), "blue", locks).legal, true);
 });
 
-test("the hero ban returns as legal in the next game, in both scenarios", () => {
-  for (const room of [room3, room4]) {
-    const e = evaluateBranch(room, room.scenario.branches[0]);
-    const ban = room.scenario.ban;
-    const role = champ(ban).role;
-    assert.ok(e.projection.actions.some((a) => a.kind === "ban" && a.champion === ban), room.scenario.id);
-    assert.ok(e.pools.next!.cells[role].us.includes(ban), room.scenario.id);
-    assert.ok(!e.pools.now.cells[role].us.includes(ban), room.scenario.id);
+test("an in-game ban leaves the current pool and returns to the next pool for every starter line", () => {
+  for (const line of S3.pinnedLines) {
+    const e = evaluateLine(room3, line);
+    const role = champ("Gloam").role;
+    assert.ok(e.actions.some((a) => a.kind === "ban" && a.champion === "Gloam"));
+    assert.ok(e.pools.next!.cells[role].us.includes("Gloam"));
+    assert.ok(!e.pools.now.cells[role].us.includes("Gloam"));
   }
 });
 
@@ -80,7 +79,7 @@ test("swapped draft actions break the versioned order", () => {
 
 test("a Bo5 stops at three wins", () => {
   const fresh = [1, 2, 3, 4].map((n, i) => {
-    const bans = pool.slice(60 + i, 70).slice(0, 10);
+    const bans = pool.slice(60, 70);
     const picks = pool.slice(i * 10, i * 10 + 10);
     const names = [...bans.slice(0, 6), ...picks.slice(0, 6), ...bans.slice(6, 10), ...picks.slice(6, 10)];
     return game(n, names, "blue");
@@ -99,27 +98,13 @@ test("a remade lobby is discarded and locks nothing", () => {
   assert.ok(replay.actions.filter((a) => a.kind === "pick").every((a) => locks.has(a.champion)));
 });
 
-test("First Selection resolves order and side, and flags a double choice", () => {
-  const normal = resolveFirstSelection(US, THEM, { team: US, take: "first" }, { team: THEM, take: "blue" });
-  assert.deepEqual(normal, { holder: US, firstPick: US, blue: THEM, exception: false });
-  const last = resolveFirstSelection(US, THEM, { team: US, take: "last" }, { team: THEM, take: "red" });
-  assert.deepEqual(last, { holder: US, firstPick: THEM, blue: US, exception: false });
-  assert.equal(resolveFirstSelection(US, THEM, { team: US, take: "first" }, { team: US, take: "red" }).exception, true);
-  assert.throws(() => resolveFirstSelection(US, THEM, { team: "Other", take: "first" }, { team: THEM, take: "blue" }));
-  assert.equal(selectionHolder(PRIOR_GAMES, 1), null);
-  assert.equal(selectionHolder(PRIOR_GAMES, 3), G3.holder);
-  assert.equal(selectionHolder(S4.prior, 4), S4.game.holder);
-});
-
-test("both scenarios and every branch are legal Fearless drafts", () => {
-  assert.equal(checkSeries(PRIOR_GAMES, 5).legal, true);
-  assert.equal(locksBefore(PRIOR_GAMES, 3).size, 20);
-  assert.equal(checkSeries(S4.prior, 5).legal, true);
-  assert.equal(locksBefore(S4.prior, 4).size, 30);
-  for (const room of [room3, room4]) {
-    assert.equal(checkDraft(room.scenario.game.actions, room.scenario.game.firstPick, room.locks).legal, true, room.scenario.id);
-    for (const b of room.scenario.branches) assert.equal(evaluateBranch(room, b).projection.verdict.legal, true, `${room.scenario.id}/${b.id}`);
+test("the complete history and the active game share the same draft order and role rules", () => {
+  for (const { actions, firstPick } of world.history.games) {
+    assert.deepEqual(checkDraft(actions, firstPick, new Set()).reasons, []);
   }
+  assert.deepEqual(checkSeries(S4.finishedGames, 5).reasons, []);
+  assert.equal(locksBefore(S4.finishedGames, 4).size, 30);
+  assert.equal(checkDraft(G3.actions, G3.firstPick, room3.locks).legal, true);
 });
 
 test("Game 5 is only ever conditional, and Game 4 is guaranteed only at 1–1", () => {
@@ -157,26 +142,6 @@ test("release floor boundaries: 10% vs >10% series share and 4/5 minority", () =
   dup[1] = { ...dup[1], key: dup[0].key };
   assert.equal(floorCheck(dup, ["blue", "red", "neither"]).pass, false);
   assert.equal(bucketCount(49), "25–49");
-});
-
-test("off-support branch has no macro number or gold curve and carries refusal reasons", () => {
-  for (const room of [room3, room4]) {
-    const id = room.scenario.id;
-    const c = evaluateBranch(room, room.scenario.branches.find((b) => b.id === "c")!);
-    assert.equal(c.supported, false, id);
-    assert.ok(c.refusals.length > 0, id);
-    const a = evaluateBranch(room, room.scenario.branches[0]);
-    const b = evaluateBranch(room, room.scenario.branches[1]);
-    assert.ok(a.supported && b.supported, id);
-    assert.ok(a.macro.gold && b.macro.gold, id);
-    assert.notDeepEqual(a.macro.bands, b.macro.bands, id);
-    assert.notDeepEqual(a.macro.gold, b.macro.gold, id);
-    assert.notDeepEqual(a.projection.response.map((x) => x.champion), b.projection.response.map((x) => x.champion), id);
-    assert.notDeepEqual(a.pools.next, b.pools.next, id);
-  }
-  const offMacro = evaluateBranch(room3, BRANCHES.find((b) => b.id === "c")!).macro;
-  assert.equal(offMacro.bands, null);
-  assert.equal(offMacro.gold, null);
 });
 
 test("opponent policy only proposes legal champions in open roles", () => {

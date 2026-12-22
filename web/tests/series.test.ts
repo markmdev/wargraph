@@ -1,301 +1,459 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHAMPIONS, ROLES, ROLE_LABEL } from "../src/champions.ts";
-import { buildDossier, laterGameNote } from "../src/dossier.ts";
-import { checkSeries, locksBefore, picksOf } from "../src/fearless.ts";
-import { THEM, US } from "../src/history.ts";
-import { SCENARIOS } from "../src/scenario.ts";
-import { carryBanner, continueSeries, lockableIn, resolveScenario } from "../src/series.ts";
-import { lockCurrent, openSession, restoreSession, saveSession, selectBranch, selectedBranch, SESSION_KEY, switchScenario, type Session, type SessionStore } from "../src/session.ts";
-import { alternativeTo, buildWorld, evaluateBranch, lineCost, lineText, openRoom } from "../src/warroom.ts";
+import { CHAMPIONS, ROLES, ROLE_LABEL, type Role } from "../src/champions.ts";
+import { buildDossier, dragonLabels } from "../src/dossier.ts";
+import { checkDraft, checkSeries, legalNow, other, stepAt, type Action } from "../src/fearless.ts";
+import { CURRENT_PATCH, TEAMS, teamById } from "../src/history.ts";
+import { predictPick } from "../src/policy.ts";
+import { activeGame, futureGames, score, seriesTeamName, sideTeam, vault } from "../src/scenario.ts";
+import { schematic } from "../src/schematic.ts";
+import {
+  applyAction, autoDraftGame, autoDraftRemaining, createNewSeries, lockGame, pinLine,
+  reopenGame, restoreLine, setAssignment, STARTER_SERIES, undoAction, type SeriesState,
+} from "../src/series.ts";
+import { buildWorld, COMFORT_GAMES, comfortLeft, evaluateLine, lineCost, openRoom, project, replyBand } from "../src/warroom.ts";
 
 const world = buildWorld();
-const [S3, S4] = SCENARIOS;
-const branch = (id: string) => S3.branches.find((b) => b.id === id)!;
-const usPicksInGame3 = (s: typeof S4) => {
-  const g3 = s.prior.find((g) => g.number === 3)!;
-  return picksOf(g3.actions).filter((a) => (a.side === "blue" ? g3.blueTeam : g3.redTeam) === US).map((a) => a.champion);
-};
+const starter = STARTER_SERIES;
+const fresh = () => createNewSeries({ teamA: "polaris", teamB: "kestrel", firstSide: "red", firstPick: "blue" });
+const roomFor = (s: SeriesState) => openRoom(world, s);
+const evaluate = (s: SeriesState) => evaluateLine(roomFor(s));
+const picks = (actions: readonly Action[]) => actions.filter((a) => a.kind === "pick").map((a) => a.champion);
+const sides = ["blue", "red"] as const;
+const take = (s: SeriesState, n: number) => project(roomFor(s)).actions.slice(0, n).reduce((state, a) => applyAction(state, a), s);
 
-test("locking Game 3 Branch B carries its champions into Game 4's Fearless vault instead of line A's", () => {
-  const fromA = continueSeries(world, S3, branch("a"), S4);
-  const fromB = continueSeries(world, S3, branch("b"), S4);
-  assert.ok(["Harrow", "Strafe"].every((n) => usPicksInGame3(fromA).includes(n)));
-  assert.ok(["Ironvale", "Kite"].every((n) => usPicksInGame3(fromB).includes(n)));
-  const locksA = locksBefore(fromA.prior, 4);
-  const locksB = locksBefore(fromB.prior, 4);
-  assert.equal(locksA.size, 30);
-  assert.equal(locksB.size, 30);
-  assert.notDeepEqual([...locksA].sort(), [...locksB].sort());
-  assert.ok(locksB.has("Ironvale") && locksB.has("Kite") && !locksA.has("Ironvale"));
+test("starter opens the original tied Game 3, nine steps in with both previous rosters locked", () => {
+  const g = activeGame(starter);
+  assert.deepEqual(score(starter), [1, 1]);
+  assert.deepEqual([g.number, g.blueTeam, g.redTeam, g.firstPick], [3, "halcyon", "cirrus", "red"]);
+  assert.equal(g.actions.map((a) => a.champion).join(" "), "Thicket Gloam Glint Nocta Psalm Dart Rune Dusk Ricochet");
+  assert.deepEqual([...vault(starter)], "Corvid Falcon Aether Bolt Anchorite Quarry Basalt Ember Kestrin Mender Iridel Sable Lance Vesper Arbalest Oriel Talus Morrow Cantor Tessera".split(" "));
+  assert.deepEqual(starter.pinnedLines.map((l) => l.letter), ["A", "B"]);
+  assert.equal(checkSeries(starter.finishedGames, 5).legal, true);
 });
 
-test("a carried-forward Game 4 recalculates its opening, branches and pools so every line stays legal", () => {
-  for (const id of ["a", "b"]) {
-    const s4 = continueSeries(world, S3, branch(id), S4);
-    const room = openRoom(world, s4);
-    const g4 = { number: 4, firstPick: s4.game.firstPick, blueTeam: s4.game.blueTeam, redTeam: s4.game.redTeam, winner: null, actions: s4.game.actions };
-    assert.equal(checkSeries([...s4.prior, g4], 5).legal, true, id);
-    for (const b of s4.branches) {
-      assert.ok(b.now.every(([n]) => !room.locks.has(n)), `${id}/${b.id} plans a locked champion`);
-      assert.equal(evaluateBranch(room, b).projection.verdict.legal, true, `${id}/${b.id}`);
+test("all ordered team pairs can sit on either side with either side drafting first", () => {
+  assert.equal(TEAMS.length, 10);
+  assert.equal(new Set(TEAMS.map((t) => t.tag)).size, TEAMS.length);
+  for (const a of TEAMS) for (const b of TEAMS) {
+    if (a === b) continue;
+    for (const firstSide of sides) for (const firstPick of sides) {
+      const s = createNewSeries({ teamA: a.id, teamB: b.id, firstSide, firstPick });
+      assert.deepEqual([score(s), s.finishedGames, s.pinnedLines], [[0, 0], [], []]);
+      const g = activeGame(s);
+      assert.deepEqual([g.number, g.actions, g.firstPick], [1, [], firstPick]);
+      assert.equal(sideTeam(g, firstSide), a);
+      assert.equal(sideTeam(g, other(firstSide)), b);
     }
-    assert.ok(!room.locks.has(s4.ban));
-  }
-  const roomA = openRoom(world, continueSeries(world, S3, branch("a"), S4));
-  const roomB = openRoom(world, continueSeries(world, S3, branch("b"), S4));
-  const poolsA = JSON.stringify(evaluateBranch(roomA, roomA.scenario.branches[0]).pools);
-  const poolsB = JSON.stringify(evaluateBranch(roomB, roomB.scenario.branches[0]).pools);
-  assert.notEqual(poolsA, poolsB);
-});
-
-test("Game 4 says whether it continues a locked Game 3 line or is the default preview", () => {
-  const s = openSession(SCENARIOS);
-  switchScenario(s, "g4");
-  const preview = resolveScenario(world, SCENARIOS, s, "g4");
-  assert.equal(carryBanner(preview, SCENARIOS), "Default Game 4 preview · lock a Game 3 line to carry it forward");
-  switchScenario(s, "g3");
-  selectBranch(s, "b");
-  lockCurrent(s);
-  const carried = resolveScenario(world, SCENARIOS, s, "g4");
-  assert.equal(carryBanner(carried, SCENARIOS), "Continuing from locked Game 3 · Scaling front line");
-  assert.equal(carryBanner(resolveScenario(world, SCENARIOS, s, "g3"), SCENARIOS), null);
-});
-
-test("re-locking Game 3 on another line drops the Game 4 lock built on the old line", () => {
-  const s = openSession(SCENARIOS);
-  selectBranch(s, "b");
-  lockCurrent(s);
-  switchScenario(s, "g4");
-  selectBranch(s, "b");
-  lockCurrent(s);
-  switchScenario(s, "g3");
-  lockCurrent(s);
-  assert.equal(s.locked.get("g4"), "b", "locking the same Game 3 line again keeps Game 4");
-  selectBranch(s, "a");
-  lockCurrent(s);
-  assert.equal(s.locked.has("g4"), false);
-});
-
-test("the dossier labels the locked line and the previewed line separately", () => {
-  const room = openRoom(world, S3);
-  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
-  const doc = buildDossier(room, b, [a, c], a).body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(doc, /Your selected line · preview, not locked Branch B · Scaling front line/);
-  assert.match(doc, /Locked Game 3 line Branch A · Early tempo jungle/);
-  const same = buildDossier(room, a, [b, c], a).body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(same, /Your selected line · locked Branch A/);
-  assert.ok(!/Locked Game 3 line/.test(same));
-  assert.ok(!/historical/i.test(doc) && /simulated cohort/i.test(same));
-});
-
-function tab(raw: string | null = null): SessionStore {
-  const data = new Map<string, string>(raw === null ? [] : [[SESSION_KEY, raw]]);
-  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
-}
-
-const lockable = lockableIn(world, SCENARIOS);
-const reload = (s: Session) => {
-  const store = tab();
-  saveSession(s, store);
-  return restoreSession(SCENARIOS, store, lockable);
-};
-
-function dossierOf(s: Session): string {
-  const scenario = resolveScenario(world, SCENARIOS, s, s.scenario);
-  const room = openRoom(world, scenario);
-  const evals = scenario.branches.map((b) => evaluateBranch(room, b));
-  const chosen = evals.find((e) => e.branch.id === selectedBranch(s))!;
-  const locked = evals.find((e) => e.branch.id === s.locked.get(s.scenario)) ?? null;
-  return buildDossier(room, chosen, evals.filter((e) => e !== chosen), locked).document;
-}
-
-const plain = (html: string) => html.replace(/<style>[^]*?<\/style>/, " ").replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, " ");
-
-function play(steps: readonly (readonly [string, string, boolean])[]): Session {
-  const s = openSession(SCENARIOS);
-  for (const [scenario, branch, lock] of steps) {
-    switchScenario(s, scenario);
-    selectBranch(s, branch);
-    if (lock) lockCurrent(s);
-  }
-  return s;
-}
-
-test("the dossier after a reload is the dossier the coach locked, in Game 3 and in Game 4", () => {
-  const live = play([["g3", "b", true], ["g4", "b", true]]);
-  const reloaded = reload(live);
-  assert.equal(reloaded.scenario, "g4");
-  assert.equal(dossierOf(reloaded), dossierOf(live));
-  assert.match(plain(dossierOf(reloaded)), /Continuing from locked Game 3 · Scaling front line/);
-  assert.match(plain(dossierOf(reloaded)), /Your selected line · locked Branch B · Front line and peel/);
-  assert.match(plain(dossierOf(reloaded)), /Fearless vault · 30 picks/);
-  switchScenario(live, "g3");
-  switchScenario(reloaded, "g3");
-  assert.equal(dossierOf(reloaded), dossierOf(live));
-  assert.match(plain(dossierOf(reloaded)), /Your selected line · locked Branch B · Scaling front line/);
-  const untouched = play([["g4", "a", false]]);
-  assert.notEqual(dossierOf(play([["g3", "b", true], ["g4", "a", false]])), dossierOf(untouched));
-});
-
-test("re-locking Game 3 gives the same Game 4 dossier as never having locked the old line, before and after a reload", () => {
-  const relocked = play([["g3", "b", true], ["g4", "b", true], ["g3", "a", true], ["g4", "a", false]]);
-  const direct = play([["g3", "a", true], ["g4", "a", false]]);
-  assert.equal(relocked.locked.has("g4"), false);
-  assert.equal(dossierOf(relocked), dossierOf(direct));
-  assert.equal(dossierOf(reload(relocked)), dossierOf(direct));
-  assert.match(plain(dossierOf(relocked)), /Continuing from locked Game 3 · Early tempo jungle/);
-  assert.match(plain(dossierOf(relocked)), /Your selected line · preview, not locked/);
-  const stale = play([["g3", "b", true], ["g4", "a", false]]);
-  assert.notEqual(dossierOf(relocked), dossierOf(stale));
-});
-
-test("a saved lock on a line that needs a scrim never comes back as locked", () => {
-  const forged = tab(JSON.stringify({ v: 1, scenario: "g4", selected: { g3: "c", g4: "b" }, locked: { g3: "c", g4: "b" } }));
-  const s = restoreSession(SCENARIOS, forged, lockable);
-  assert.equal(s.locked.size, 0);
-  assert.equal(s.selected.get("g4"), "a");
-  assert.equal(resolveScenario(world, SCENARIOS, s, "g4").basis, null);
-  assert.equal(lockable(openSession(SCENARIOS), "g3", "b"), true);
-  assert.equal(lockable(openSession(SCENARIOS), "g3", "c"), false);
-});
-
-test("Branch B's cost against Branch A is the engine's own next-game pool and opponent answer", () => {
-  const room = openRoom(world, S3);
-  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
-  assert.equal(alternativeTo([a, b, c], b, null), a);
-  assert.equal(alternativeTo([a, b, c], a, null), b);
-  assert.equal(alternativeTo([a, b, c], a, "a"), b);
-  assert.equal(alternativeTo([a, b, c], c, "b"), b);
-  assert.equal(alternativeTo([a, b, c], c, null), a);
-  const cost = lineCost(room, b, a);
-  const next = (e: typeof a, team: "us" | "them") => [...new Set(Object.values(e.pools.next!.cells).flatMap((cell) => cell[team]))];
-  assert.equal(cost.game, 4);
-  assert.equal(cost.conditional, false);
-  assert.deepEqual(cost.selected.usLeft, next(b, "us"));
-  assert.deepEqual(cost.selected.themLeft, next(b, "them"));
-  assert.deepEqual(cost.alternative.usLeft, next(a, "us"));
-  assert.deepEqual(cost.alternative.themLeft, next(a, "them"));
-  assert.deepEqual([cost.selected.usLeft.length, cost.alternative.usLeft.length, cost.selected.themLeft.length, cost.alternative.themLeft.length], [16, 16, 13, 16]);
-  assert.deepEqual([...cost.selected.usSpent].sort(), ["Fenwick", "Halo", "Ironvale", "Kite"]);
-  assert.deepEqual([...cost.alternative.usSpent].sort(), ["Cairn", "Harrow", "Strafe", "Tidebell"]);
-  assert.deepEqual([...cost.selected.themLost].sort(), ["Halo", "Kite", "Sigil"]);
-  assert.deepEqual(cost.alternative.themLost, []);
-  assert.ok(cost.selected.usSpent.every((n) => b.projection.actions.some((x) => x.kind === "pick" && x.champion === n)));
-  assert.ok(cost.selected.themLost.every((n) => b.projection.actions.some((x) => x.kind === "pick" && x.champion === n)));
-  assert.deepEqual(cost.selected.reply, b.projection.response.slice(0, 3));
-  assert.deepEqual(cost.alternative.reply, a.projection.response.slice(0, 3));
-  assert.deepEqual(cost.selected.dragon, b.macro.bands![S3.game.us]);
-  assert.deepEqual(cost.alternative.dragon, a.macro.bands![S3.game.us]);
-  assert.deepEqual([cost.selected.dragon, cost.alternative.dragon], [[20, 25], [55, 60]]);
-  assert.equal(lineCost(room, c, a).selected.dragon, null);
-});
-
-test("the dossier carries the B-against-A cost and Branch C's refusal reasons word for word", () => {
-  const room = openRoom(world, S3);
-  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
-  assert.deepEqual(c.refusals, ["Support champion played in jungle: 0–24 games, below the 50-game floor", `${US} has fewer than 10 games of Lantern in jungle`]);
-  const built = buildDossier(room, b, [a, c], b);
-  const doc = plain(built.document);
-  assert.match(doc, /What Branch B costs · against Branch A /);
-  assert.ok(doc.includes(`Game 4 · ${US} comfort picks 16 left · spends Ironvale, Fenwick, Kite, Halo 16 left · spends Cairn, Harrow, Strafe, Tidebell`));
-  assert.ok(doc.includes(`Game 4 · ${THEM} comfort picks 13 left · loses Sigil, Kite, Halo 16 left`));
-  assert.ok(doc.includes(`${US} first dragon by 14:00 20–25% 55–60%`));
-  for (const reason of c.refusals) {
-    assert.ok(doc.includes(`Branch C · Off-meta flex: ${reason}`), reason);
-    assert.ok(built.refusals.includes(`Branch C · Off-meta flex: ${reason}`), reason);
-  }
-  const lockedA = plain(buildDossier(room, b, [a, c], a).document);
-  assert.match(lockedA, /What Branch B costs · against Branch A, the locked line/);
-  const onC = plain(buildDossier(room, c, [a, b], b).document);
-  assert.match(onC, /What Branch C costs · against Branch B, the locked line/);
-  assert.ok(onC.includes(`Withheld · needs a scrim: ${c.refusals.join("; ")}`));
-  for (const reason of c.refusals) assert.ok(onC.includes(`Your line (C · Off-meta flex): ${reason}`), reason);
-  assert.match(onC, /Status: Needs a scrim · off support/);
-});
-
-const rooms = () =>
-  ([["g3", S3], ["g4 default", S4], ["g4 after a", continueSeries(world, S3, branch("a"), S4)], ["g4 after b", continueSeries(world, S3, branch("b"), S4)]] as const).map(([id, scenario]) => {
-    const room = openRoom(world, scenario);
-    return { id, room, evals: scenario.branches.map((b) => evaluateBranch(room, b)) };
-  });
-
-test("every line the dossier prints is a line the coach can select in the room", () => {
-  const name = `(?:${CHAMPIONS.map((c) => c.name).join("|")})`;
-  const printedLine = new RegExp(`${name}(?: · ${name}){3}`, "g");
-  for (const { id, room, evals } of rooms()) {
-    const offered = new Set(evals.map((e) => lineText(e.projection.line)));
-    for (const chosen of evals) {
-      const printed = plain(buildDossier(room, chosen, evals.filter((e) => e !== chosen), null).document).match(printedLine) ?? [];
-      assert.ok(printed.length >= evals.length, `${id}/${chosen.branch.id}`);
-      assert.deepEqual(printed.filter((line) => !offered.has(line)), [], `${id}/${chosen.branch.id}`);
-    }
+    const s = createNewSeries({ teamA: a.id, teamB: b.id, firstSide: "blue", firstPick: "red" });
+    const e = evaluate(s);
+    assert.deepEqual(checkDraft(e.projection.actions, "red", new Set()).reasons, []);
+    assert.deepEqual(e.pools.now.cells.MID, { us: world.pools[a.id].MID, them: world.pools[b.id].MID });
   }
 });
 
-test("Game 3 states no Game 5 pool, and every pool stated is the pool that path's picks leave", () => {
-  const comfort = (team: string, gone: Set<string>) => [...new Set(ROLES.flatMap((r) => world.pools[team][r].filter((n) => !gone.has(n))))].sort();
-  const poolSection = (doc: string) => doc.slice(doc.indexOf("Comfort picks left by role"), doc.indexOf("Macro consequence"));
-  const room3 = openRoom(world, S3);
-  const evals3 = S3.branches.map((b) => evaluateBranch(room3, b));
-  for (const l of evals3) {
-    const section3 = poolSection(plain(buildDossier(room3, l, evals3.filter((e) => e !== l), null).document));
-    assert.deepEqual([l.pools.now.game, l.pools.next?.game, l.pools.next?.conditional], [3, 4, false], l.branch.id);
-    assert.ok(section3.includes(laterGameNote(3)), l.branch.id);
-    assert.ok(!/Game 5[^.:]*? · (?:Cirrus Vanguard|Halcyon Forge)/.test(section3), `Game 3 ${l.branch.id} lists a Game 5 pool it cannot know`);
-  }
-  for (const l of evals3.filter((e) => e.supported)) {
-    const s4 = continueSeries(world, S3, l.branch, S4);
-    const room4 = openRoom(world, s4);
-    const cost3 = lineCost(room3, l, alternativeTo(evals3, l, l.branch.id));
-    assert.deepEqual([...cost3.selected.usLeft].sort(), comfort(US, room4.locks), `Game 3 ${l.branch.id}: its Game 4 pool is the pool Game 4 opens with`);
-    assert.deepEqual([...cost3.selected.themLeft].sort(), comfort(THEM, room4.locks), l.branch.id);
-    const evals4 = s4.branches.map((b) => evaluateBranch(room4, b));
-    for (const m of evals4) {
-      const id = `Game 4 ${m.branch.id} after Game 3 ${l.branch.id}`;
-      const spent = new Set([...room4.locks, ...picksOf(m.projection.actions).map((a) => a.champion)]);
-      const cost4 = lineCost(room4, m, alternativeTo(evals4, m, null));
-      assert.deepEqual([cost4.game, cost4.conditional], [5, true], id);
-      assert.deepEqual([...cost4.selected.usLeft].sort(), comfort(US, spent), id);
-      assert.deepEqual([...cost4.selected.themLeft].sort(), comfort(THEM, spent), id);
-      const section4 = poolSection(plain(buildDossier(room4, m, evals4.filter((e) => e !== m), null).document));
-      assert.match(section4, /Game 5 happens only if the series is 2–2 after Game 4/, id);
-      for (const n of [...comfort(US, spent), ...comfort(THEM, spent)]) assert.ok(section4.includes(n), `${id}: ${n} is left but not listed`);
-      assert.ok(section4.includes("Role Game 5, if it happens · "), id);
-      const names = section4.slice(section4.indexOf("Role Game 5"));
-      for (const n of spent) assert.ok(!new RegExp(`\\b${n}\\b`).test(names), `${id}: ${n} is spent but listed for Game 5`);
-    }
-  }
+test("duplicate teams, unknown teams and invalid sides are rejected", () => {
+  const config = { teamA: "polaris", teamB: "polaris", firstSide: "red", firstPick: "blue" } as const;
+  assert.throws(() => createNewSeries(config), /different/);
+  assert.throws(() => createNewSeries({ ...config, teamB: "__proto__" }), /Unknown/);
+  for (const key of ["firstSide", "firstPick"]) assert.throws(() => setAssignment(fresh(), { ...config, [key]: "green" }), /side/);
 });
 
-function poolColumns(html: string): Record<string, Record<string, string>> {
-  const table = html.match(/<table class="pools-t">(.*?)<\/table>/s)![1];
-  const [head, ...rows] = [...table.matchAll(/<tr>(.*?)<\/tr>/gs)].map((tr) => [...tr[1].matchAll(/<t[hd]>(.*?)<\/t[hd]>/gs)].map((cell) => plain(cell[1]).trim()));
-  return Object.fromEntries([US, THEM].map((team) => {
-    const columns = head.flatMap((title, i) => (title.endsWith(` · ${team}`) ? [i] : []));
-    assert.equal(columns.length, 1, `one pool column is headed ${team}`);
-    return [team, Object.fromEntries(rows.map((row) => [row[0], row[columns[0]]]))];
-  }));
-}
+test("side and first pick change independently before play, never underneath a pick or pin", () => {
+  const assignment = { firstSide: "blue", firstPick: "red" } as const;
+  const s = setAssignment(fresh(), assignment);
+  assert.equal(activeGame(s).blueTeam, s.teamA);
+  assert.equal(activeGame(applyAction(s, "Greave")).actions[0].side, "red");
+  assert.throws(() => setAssignment(applyAction(s, "Greave"), assignment));
+  assert.throws(() => setAssignment(pinLine(s), assignment));
+});
 
-test("each team's dossier pool column lists that team's own comfort picks, role by role", () => {
-  for (const { id, room, evals } of rooms()) {
-    for (const chosen of evals) {
-      const gone = new Set([...room.locks, ...picksOf(chosen.projection.actions).map((a) => a.champion)]);
-      const printed = poolColumns(buildDossier(room, chosen, evals.filter((e) => e !== chosen), null).document);
-      for (const team of [US, THEM]) {
-        const left = Object.fromEntries(ROLES.map((r) => [ROLE_LABEL[r], world.pools[team][r].filter((n) => !gone.has(n)).join(", ") || "none left"]));
-        assert.deepEqual(printed[team], left, `${id}/${chosen.branch.id}: the column headed ${team}`);
+test("each prefix from 0 through 20 keeps its exact actions and recomputes the next opponent pick from that position", () => {
+  for (const firstPick of sides) {
+    let s = setAssignment(fresh(), { firstSide: "red", firstPick });
+    for (let n = 0; n <= 20; n++) {
+      const g = activeGame(s);
+      const e = evaluate(s);
+      const { actions, response, responseStep } = e.projection;
+      assert.equal(actions.length, 20);
+      assert.deepEqual(actions.slice(0, n), g.actions);
+      assert.deepEqual(checkDraft(actions, firstPick, new Set()).reasons, []);
+      assert.deepEqual(activeGame(autoDraftRemaining(s, world)).actions, actions);
+      const i = actions.findIndex((a, j) => j >= n && a.side === "blue" && a.kind === "pick");
+      if (i < 0) {
+        assert.deepEqual([responseStep, response], [null, []]);
+      } else {
+        assert.equal(responseStep, i);
+        const before = actions.slice(0, i);
+        const ranked = predictPick(world.policy, { team: s.teamB, side: "blue", patch: CURRENT_PATCH, actions: before, legal: legalNow(before, new Set()) });
+        assert.deepEqual(response.map((a) => a.champion), ranked.slice(0, 5).map((a) => a.champion));
+        for (const c of response) {
+          assert.ok(!before.some((a) => a.champion === c.champion || (a.side === "blue" && a.role === c.role)));
+          assert.equal(c.p === null, (world.played[s.teamB][c.role][c.champion] ?? 0) < COMFORT_GAMES);
+        }
       }
-      assert.notDeepEqual(printed[US], printed[THEM], `${id}/${chosen.branch.id}`);
+      if (n === 20) break;
+      const step = stepAt(n, firstPick);
+      const choice = CHAMPIONS.find((c) => !g.actions.some((a) => a.champion === c.name) && c.name !== actions[n].champion)!;
+      const updated = applyAction(s, choice.name);
+      assert.deepEqual(undoAction(updated), s);
+      assert.deepEqual(activeGame(updated).actions[n].side, step.side);
+      s = updated;
     }
   }
 });
 
-test("the downloaded dossier declares the device viewport its phone rules depend on", () => {
-  const room = openRoom(world, S3);
-  const [a, b, c] = S3.branches.map((x) => evaluateBranch(room, x));
-  const head = buildDossier(room, a, [b, c], null).document.match(/<head>(.*?)<\/head>/s)![1];
-  assert.ok(head.includes('<meta name="viewport" content="width=device-width, initial-scale=1">'));
-  assert.match(head, /@media \(max-width:600px\)/);
+test("undoing a ban or a pick restores the exact projection, pools and answer distribution", () => {
+  const initial = fresh();
+  assert.equal(undoAction(initial), initial);
+  for (const [before, champion] of [[initial, "Palisade"], [starter, "Harrow"]] as const) {
+    const a = evaluate(before);
+    const next = applyAction(before, champion);
+    const b = evaluate(next);
+    assert.notDeepEqual(a.projection.actions, b.projection.actions);
+    assert.notDeepEqual(a.projection.response.map((r) => r.champion), b.projection.response.map((r) => r.champion));
+    assert.notDeepEqual(a.pools.now, b.pools.now);
+    assert.notDeepEqual(a.pools.next, b.pools.next);
+    assert.deepEqual(evaluate(undoAction(next)), a);
+  }
+});
+
+test("reject unknown, duplicate, banned, already picked, locked, out-of-turn and extra actions before mutating anything", () => {
+  const before = structuredClone(starter);
+  for (const name of ["Gloam", "Rune", "Ricochet"]) assert.throws(() => applyAction(starter, name), /already used/);
+  for (const name of ["Corvid", "Falcon"]) assert.throws(() => applyAction(starter, name), /Fearless-locked/);
+  assert.throws(() => applyAction(starter, "Unknown"), /Unknown/);
+  assert.throws(() => applyAction(fresh(), "Unknown"), /unknown/);
+  assert.throws(() => applyAction(starter, { kind: "ban", side: "red", champion: "Strafe" }), /red pick/);
+  assert.throws(() => applyAction(starter, { kind: "pick", side: "blue", champion: "Strafe", role: "BOT" }), /red pick/);
+  assert.throws(() => applyAction(starter, "Strafe", "MID"), /already filled/);
+  assert.throws(() => applyAction(starter, "Strafe", "XYZ" as Role), /valid role/);
+  assert.throws(() => applyAction(fresh(), "Strafe", "BOT"), /ban cannot/);
+  const complete = autoDraftGame(starter, world);
+  assert.throws(() => applyAction(complete, "Vigil"), /complete/);
+  assert.ok(!CHAMPIONS.some((c) => legalNow(activeGame(complete).actions, vault(complete))(c.name)));
+  assert.deepEqual(starter, before);
+});
+
+test("primary, flex and explicit role assignments survive undo and re-projection", () => {
+  const draft = applyAction(starter, "Cairn");
+  assert.equal(activeGame(draft).actions.at(-1)?.role, "TOP");
+  assert.equal(activeGame(applyAction(draft, "Sunder")).actions.at(-1)?.role, "JNG");
+  const off = applyAction(starter, "Lantern", "JNG");
+  assert.equal(evaluate(off).projection.actions[9].role, "JNG");
+  assert.deepEqual(undoAction(off), starter);
+});
+
+test("complete games carry ten picks, no bans, through a 3–2 result with independent assignments", () => {
+  let s = fresh();
+  const gone = new Set<string>();
+  for (let i = 1; i <= 5; i++) {
+    const g = activeGame(s);
+    assert.equal(g.number, i);
+    assert.equal(g.actions.length, 0);
+    assert.equal(s.pinnedLines.length, 0);
+    assert.equal(vault(s).size, (i - 1) * 10);
+    assert.deepEqual(vault(s), gone);
+    const automatic = autoDraftGame(pinLine(s), world);
+    const actions = activeGame(automatic).actions;
+    assert.equal(actions.length, 20);
+    assert.equal(picks(actions).length, 10);
+    assert.ok(actions.every((a) => !gone.has(a.champion)));
+    const pools = evaluate(automatic).pools.next;
+    const winner = i % 2 ? s.teamB : s.teamA;
+    const next = { firstSide: sides[i % 2], firstPick: sides[Math.floor(i / 2) % 2] };
+    s = lockGame(automatic, winner, next);
+    const game = s.finishedGames.at(-1)!;
+    assert.equal(sideTeam(game, game.winner).id, winner);
+    assert.deepEqual(game.actions, actions);
+    assert.deepEqual(checkSeries(s.finishedGames, 5).reasons, []);
+    for (const name of picks(actions)) gone.add(name);
+    assert.deepEqual(vault(s), gone);
+    if (i < 5) {
+      assert.equal(sideTeam(activeGame(s), next.firstSide).id, s.teamA);
+      assert.equal(activeGame(s).firstPick, next.firstPick);
+      assert.deepEqual(evaluate(s).pools.now.cells, pools!.cells);
+      const bans = actions.filter((a) => a.kind === "ban");
+      for (const ban of bans) assert.ok(applyAction(s, ban.champion));
+      assert.throws(() => applyAction(s, picks(actions)[0]), /Fearless/);
+    } else {
+      assert.equal(pools, null);
+    }
+  }
+  assert.equal(s.game, null);
+  assert.deepEqual(score(s), [2, 3]);
+  assert.equal(vault(s).size, 50);
+  assert.deepEqual(futureGames(s), []);
+  assert.throws(() => lockGame(s, s.teamA), /over/);
+  assert.throws(() => applyAction(s, "Kite"), /over/);
+  assert.throws(() => undoAction(s), /over/);
+  assert.throws(() => pinLine(s), /over/);
+  assert.throws(() => autoDraftGame(s, world), /over/);
+});
+
+test("reopening requires a finished game, even when the first draft is complete", () => {
+  for (const s of [fresh(), autoDraftGame(pinLine(fresh()), world)]) {
+    assert.throws(() => reopenGame(s), /no finished game/i);
+  }
+});
+
+test("reopening discards the later draft and pins, restores the original seats and releases only the latest picks", () => {
+  const before = structuredClone(starter);
+  const reopened = reopenGame(starter);
+  const [first, second] = before.finishedGames;
+  assert.deepEqual(reopened.finishedGames, [first]);
+  assert.deepEqual(reopened.pinnedLines, []);
+  assert.deepEqual(score(reopened), [1, 0]);
+  assert.deepEqual(vault(reopened), new Set(picks(first.actions)));
+  const game = activeGame(reopened);
+  assert.deepEqual(game, {
+    number: 2, blueTeam: "cirrus", redTeam: "halcyon", firstPick: "red", actions: second.actions,
+  });
+  const edit = undoAction(reopened);
+  assert.throws(() => applyAction(edit, picks(first.actions)[0]), /Fearless/);
+  assert.deepEqual(applyAction(edit, second.actions[19]), reopened);
+  const firstAgain = reopenGame(reopened);
+  assert.equal(activeGame(firstAgain).number, 1);
+  assert.equal(vault(firstAgain).size, 0);
+  assert.throws(() => reopenGame(firstAgain), /no finished game/i);
+  assert.deepEqual(starter, before);
+});
+
+for (const length of [4, 5]) {
+  test(`reopen a clinched 3–${length - 3} series and correct the winner`, () => {
+    let s = starter;
+    for (let i = 3; i < length; i++) s = lockGame(autoDraftGame(s, world), i === 3 ? s.teamA : s.teamB);
+    const deciding = autoDraftGame(s, world);
+    const clinched = lockGame(deciding, s.teamA);
+    assert.equal(clinched.game, null);
+    assert.deepEqual(score(clinched), [3, length - 3]);
+    const reopened = reopenGame(clinched);
+    assert.deepEqual(reopened, deciding);
+    assert.equal(activeGame(reopened).actions.length, 20);
+    assert.equal(vault(reopened).size, (length - 1) * 10);
+    assert.deepEqual(lockGame(reopened, s.teamA), clinched);
+    const corrected = lockGame(reopened, s.teamB);
+    assert.deepEqual(score(corrected), [2, length - 2]);
+    assert.deepEqual(vault(corrected), vault(clinched));
+    if (length === 4) assert.equal(activeGame(corrected).number, 5);
+    else assert.equal(corrected.game, null);
+  });
+}
+
+test("remaining games are conditional exactly when either team can clinch earlier", () => {
+  let s = fresh();
+  const flags = (s: SeriesState) => futureGames(s).map((g) => g.conditional);
+  assert.deepEqual(flags(s), [false, false, true, true]);
+  s = lockGame(autoDraftGame(s, world), s.teamA);
+  assert.equal(activeGame(s).firstPick, "blue");
+  assert.deepEqual(flags(s), [false, true, true]);
+  s = lockGame(autoDraftGame(s, world), s.teamA);
+  assert.deepEqual(flags(s), [true, true]);
+  const deciding = autoDraftGame(s, world);
+  const sweep = lockGame(deciding, s.teamA);
+  assert.equal(sweep.game, null);
+  assert.deepEqual(score(sweep), [3, 0]);
+  assert.deepEqual(flags(sweep), []);
+  const four = lockGame(deciding, s.teamB);
+  assert.deepEqual(flags(four), [true]);
+  assert.equal(lockGame(autoDraftGame(four, world), s.teamA).game, null);
+});
+
+test("partial, invalid and unassigned results cannot be recorded", () => {
+  assert.throws(() => lockGame(starter, starter.teamA), /20/);
+  assert.throws(() => lockGame(take(fresh(), 19), "kestrel"), /20/);
+  const full = autoDraftGame(starter, world);
+  assert.throws(() => lockGame(full, "northgate"), /Winner/);
+  const game = activeGame(full);
+  const actions = [...game.actions];
+  actions[19] = { ...actions[19], champion: "Rune" };
+  assert.throws(() => lockGame({ ...full, game: { ...game, actions } }, full.teamA), /already used/);
+});
+
+test("pinning at any step snapshots the prefix, with letters beyond Z and no action alias", () => {
+  let s = pinLine(fresh());
+  const first = applyAction(s, "Kite");
+  s = pinLine(first);
+  assert.notEqual(s.pinnedLines[1].actions[0], activeGame(first).actions[0]);
+  assert.deepEqual(restoreLine(s, "A").game, fresh().game);
+  assert.deepEqual(restoreLine(undoAction(s), "B").game, first.game);
+  for (const c of CHAMPIONS.slice(0, 26)) s = pinLine(applyAction(restoreLine(s, "A"), c.name));
+  assert.deepEqual(s.pinnedLines.slice(-3).map((l) => l.letter), ["Z", "AA", "AB"]);
+  assert.throws(() => restoreLine(s, "missing"), /Unknown/);
+  assert.equal(activeGame(restoreLine(s, "AB")).actions[0].champion, CHAMPIONS[25].name);
+});
+
+test("lock line A and line B independently and carry exactly the chosen ten into the next game", () => {
+  for (const { letter, actions } of starter.pinnedLines) {
+    const filled = autoDraftRemaining(restoreLine(starter, letter), world);
+    assert.equal(activeGame(filled).actions.length, 20);
+    assert.deepEqual(activeGame(filled).actions.slice(0, actions.length), actions);
+    const next = lockGame(filled, starter.teamB);
+    assert.equal(vault(next).has("Ironvale"), letter === "B");
+    assert.equal(vault(next).has("Strafe"), letter === "A");
+    assert.deepEqual(vault(next), new Set([...vault(starter), ...picks(activeGame(filled).actions)]));
+    assert.deepEqual(next.pinnedLines, []);
+    assert.deepEqual(score(next), [1, 2]);
+  }
+});
+
+test("pinning Harrow and Ironvale computes exact two-team pool changes, first dragon points and earned gold", () => {
+  const { game } = starter;
+  const base = { ...starter, pinnedLines: [] };
+  const a = pinLine(applyAction(applyAction(base, "Harrow"), "Strafe"));
+  const b = pinLine(applyAction(applyAction(undoAction(undoAction(a)), "Ironvale"), "Kite"));
+  const room = roomFor({ ...b, game });
+  const [first, second] = b.pinnedLines.map((l) => evaluateLine(room, l));
+  const cost = lineCost(room, second, first);
+  assert.ok(first.supported && second.supported);
+  assert.deepEqual([cost.game, cost.conditional], [4, false]);
+  assert.deepEqual([cost.selected.usLeft.length, cost.alternative.usLeft.length, cost.selected.themLeft.length, cost.alternative.themLeft.length], [16, 16, 13, 15]);
+  assert.deepEqual(cost.selected.usSpent, ["Ironvale", "Kite", "Halo"]);
+  assert.deepEqual(cost.alternative.usSpent, ["Cairn", "Strafe", "Bulwark"]);
+  assert.deepEqual(cost.selected.themLost, ["Kite", "Halo"]);
+  assert.deepEqual(cost.alternative.themLost, []);
+  assert.deepEqual(cost.delta, { usLeft: 0, themLeft: -2, firstDragonPP: 100 * (46 / 122 - 93 / 162), gold14: -950 });
+  assert.deepEqual([cost.selected.dragon, cost.alternative.dragon], [[35, 40], [55, 60]]);
+  assert.deepEqual(cost.selected.reply.map((a) => a.champion), ["Obelisk", "Sigil", "Rampart", "Greave", "Quasar"]);
+  assert.deepEqual(cost.alternative.reply.map((a) => a.champion), ["Obelisk", "Rampart", "Solace", "Quasar", "Halo"]);
+  assert.ok(comfortLeft(first.pools.now, "us").includes("Kite"));
+  assert.ok(!comfortLeft(second.pools.now, "us").includes("Kite"));
+});
+
+test("a rare pick in a common cohort withholds all macro numbers even on the opponent side", () => {
+  const common = autoDraftGame(starter, world);
+  const game = activeGame(common);
+  const last = game.actions.at(-1)!;
+  assert.equal(last.side, "blue");
+  assert.equal(last.role, "SUP");
+  const thin = applyAction(undoAction(common), "Tether");
+  assert.ok((world.played[starter.teamB].SUP.Tether ?? 0) < COMFORT_GAMES);
+  const unsupported = evaluate(thin);
+  assert.equal(unsupported.macro.floor.pass, true);
+  assert.equal(unsupported.supported, false);
+  assert.deepEqual([unsupported.macro.rates, unsupported.macro.bands, unsupported.macro.gold], [null, null, null]);
+  assert.match(unsupported.refusals.join(" "), /Halcyon Forge.*Tether in support/);
+  const cost = lineCost(roomFor(thin), unsupported, evaluate(common));
+  assert.deepEqual([cost.selected.dragon, cost.delta.firstDragonPP, cost.delta.gold14], [null, null, null]);
+  assert.ok(cost.selected.themLeft.length > 0);
+  assert.equal(lockGame(thin, thin.teamA).finishedGames.length, 3);
+});
+
+test("a sparse role pairing cannot be endorsed but its actual picks can still be recorded", () => {
+  const s = pinLine(applyAction(starter, "Lantern", "JNG"));
+  const room = roomFor(s);
+  const line = s.pinnedLines.at(-1)!;
+  const e = evaluateLine(room, line);
+  assert.equal(e.supported, false);
+  assert.equal(e.macro.floor.pass, false);
+  assert.deepEqual([e.macro.rates, e.macro.bands, e.macro.gold], [null, null, null]);
+  assert.match(e.refusals.join(" "), /Cirrus Vanguard.*Lantern in jungle/);
+  assert.ok(vault(lockGame(autoDraftRemaining(s, world), s.teamA)).has("Lantern"));
+  const dossier = buildDossier(room, e);
+  assert.match(dossier.body, /Needs a scrim/);
+  assert.doesNotMatch(dossier.body, /This cohort|earned gold difference/);
+  for (const reason of e.refusals) assert.ok(dossier.body.includes(reason));
+});
+
+test("top five answers with sparse samples carry no percentage, including on the last turn", () => {
+  const s = undoAction(autoDraftGame(starter, world));
+  const e = evaluate(s);
+  assert.equal(e.projection.responseStep, 19);
+  const thin = e.projection.response.filter((answer) => answer.p === null);
+  assert.ok(thin.length > 0);
+  assert.ok(thin.every((answer) => replyBand(answer) === "Needs a scrim"));
+  assert.ok(e.projection.response.some((answer) => replyBand(answer).includes("%")));
+  assert.deepEqual(evaluate(autoDraftGame(s, world)).projection.response, []);
+});
+
+test("a final game never invents a sixth-game cost", () => {
+  let s = starter;
+  for (const winner of [s.teamA, s.teamB]) s = lockGame(autoDraftGame(s, world), winner);
+  const room = roomFor(s);
+  const e = evaluateLine(room);
+  assert.equal(room.game.number, 5);
+  assert.equal(room.locks.size, 40);
+  const other = evaluateLine(room, pinLine(take(s, 1)).pinnedLines[0]);
+  const cost = lineCost(room, e, other);
+  assert.deepEqual([cost.game, cost.delta.usLeft, cost.delta.themLeft], [null, null, null]);
+  assert.doesNotMatch(buildDossier(room, e, [other]).body, /Game 6/);
+});
+
+test("schematic and dossier use the real seats, winner-independent names and role pools of a custom matchup", () => {
+  for (const s of [fresh(), setAssignment(fresh(), { firstSide: "blue", firstPick: "red" }), starter]) {
+    const room = roomFor(s);
+    const line = evaluateLine(room);
+    const built = buildDossier(room, line, s.pinnedLines.map((l) => evaluateLine(room, l)));
+    const blue = teamById(room.game.blueTeam);
+    const red = teamById(room.game.redTeam);
+    assert.deepEqual(dragonLabels(room), { blue: blue.name + " (blue)", red: red.name + " (red)", neither: "Neither by 14:00" });
+    const map = schematic(line.macro, line.macro.rates, room);
+    assert.ok(map.indexOf(`>${blue.tag}<`) > 0 && map.indexOf(`>${blue.tag}<`) < map.indexOf(`>${red.tag}<`));
+    assert.ok(built.body.includes(teamById(s.teamA).name + " vs " + teamById(s.teamB).name));
+    assert.match(built.document, /name="viewport" content="width=device-width, initial-scale=1"/);
+    assert.match(built.document, /@media \(max-width:600px\)/);
+    const spent = new Set([...s.finishedGames.flatMap((g) => picks(g.actions)), ...picks(line.projection.actions)]);
+    const table = built.body.match(/<table class="pools-t">(.*?)<\/table>/s)![1];
+    const [header, ...rows] = [...table.matchAll(/<tr>(.*?)<\/tr>/gs)].map((tr) =>
+      [...tr[1].matchAll(/<t[hd]>(.*?)<\/t[hd]>/gs)].map((cell) => cell[1].replace(/<[^>]*>/g, "")));
+    for (const team of [s.teamA, s.teamB]) {
+      const i = header.findIndex((v) => v.endsWith(teamById(team).name));
+      assert.ok(i > 0);
+      for (const role of ROLES) {
+        const expected = world.pools[team][role].filter((name) => !spent.has(name)).join(", ") || "none left";
+        assert.equal(rows.find((row) => row[0] === ROLE_LABEL[role])![i], expected);
+      }
+    }
+  }
+});
+
+test("the ten-game boundary comes from actual played roles for each team", () => {
+  for (const team of TEAMS) {
+    const games = world.history.games.filter((g) => g.blueTeam === team.id || g.redTeam === team.id);
+    for (const role of ROLES) {
+      const counts = new Map<string, number>();
+      for (const g of games) {
+        const side = g.blueTeam === team.id ? "blue" : "red";
+        const name = g.actions.find((a) => a.side === side && a.kind === "pick" && a.role === role)!.champion;
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      const expected = CHAMPIONS.filter((c) => (c.role === role || c.flex.includes(role)) && (counts.get(c.name) ?? 0) >= 10);
+      assert.deepEqual(new Set(world.pools[team.id][role]), new Set(expected.map((c) => c.name)));
+    }
+  }
+});
+
+test("a fourth game at 2–0 stays conditional in the export without borrowing the game-five sample", () => {
+  let s = fresh();
+  for (let i = 0; i < 2; i++) s = lockGame(autoDraftGame(s, world), s.teamB);
+  const room = roomFor(s);
+  const e = evaluateLine(room);
+  assert.deepEqual([e.pools.next?.game, e.pools.next?.conditional], [4, true]);
+  const doc = buildDossier(room, e).body;
+  assert.match(doc, /Game 4 happens only if neither team has three wins/);
+  assert.doesNotMatch(doc, /Game 4 will be played|series that reached Game 4/);
+});
+
+test("reopening restores this game's complete pin set and keeps it separate from later pins", () => {
+  const complete = pinLine(autoDraftGame(starter, world));
+  const next = lockGame(complete, starter.teamA);
+  assert.deepEqual(next.finishedGames.at(-1)?.pinnedLines, complete.pinnedLines);
+  assert.deepEqual(reopenGame(pinLine(next)), complete);
+  const deciding = pinLine(autoDraftGame(pinLine(next), world));
+  const final = lockGame(deciding, starter.teamA);
+  assert.deepEqual(reopenGame(final), deciding);
+  assert.deepEqual(reopenGame(reopenGame(final)), complete);
+});
+
+test("custom team names are trimmed and capped without changing seats, roster IDs or history", () => {
+  const choice = { teamA: "polaris", teamB: "kestrel", firstSide: "red", firstPick: "blue" } as const;
+  const label = "Équipe " + "甲".repeat(25);
+  const named = createNewSeries({ ...choice, nameA: "  " + label + "123   ", nameB: "   " });
+  assert.equal(named.nameA, label);
+  assert.equal(seriesTeamName(named, named.teamA), label);
+  assert.equal(seriesTeamName(named, named.teamB), teamById(named.teamB).name);
+  const swapped = setAssignment(named, { firstSide: "blue", firstPick: "red" });
+  assert.equal(seriesTeamName(swapped, activeGame(swapped).blueTeam), label);
+  assert.deepEqual(evaluate(named).pools, evaluate(fresh()).pools);
+  assert.deepEqual(evaluate(named).projection, evaluate(fresh()).projection);
 });

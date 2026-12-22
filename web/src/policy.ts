@@ -87,8 +87,8 @@ export interface PickContext {
   legal: (name: string) => boolean;
 }
 
-function openRoles(ctx: PickContext): Role[] {
-  return ROLES.filter((r) => !ctx.actions.some((a) => a.kind === "pick" && a.side === ctx.side && a.role === r));
+export function openRoles(actions: readonly Action[], side: Side): Role[] {
+  return ROLES.filter((r) => !actions.some((a) => a.kind === "pick" && a.side === side && a.role === r));
 }
 
 function normalise(scored: Candidate[]): Candidate[] {
@@ -107,7 +107,7 @@ function byChampion(scored: Candidate[]): Candidate[] {
 }
 
 export function predictPick(pol: Policy, ctx: PickContext): Candidate[] {
-  const roles = openRoles(ctx);
+  const roles = openRoles(ctx.actions, ctx.side);
   const conds = conditions(ctx.actions.filter((a) => a.side !== ctx.side));
   const scored: Candidate[] = [];
   for (const c of CHAMPIONS) {

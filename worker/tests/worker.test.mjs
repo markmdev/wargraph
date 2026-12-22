@@ -223,6 +223,21 @@ test("absent, malformed or incomplete receipts give a private 503, never a parti
       const r = await call(p, { headers: judge, e: env({}, payload) });
       assert.equal(r.status, 503, `${p} ${String(payload).slice(0, 60)}`);
       isPrivate(r, p);
+      assert.match(r.headers.get("Content-Type"), /^application\/json/, p);
+      assert.deepEqual(JSON.parse(r.body), { error: "receipts_unavailable" }, p);
+      const inBrowser = await call(p, { headers: { ...judge, Accept: "text/html,application/xhtml+xml,*/*;q=0.8" }, e: env({}, payload) });
+      assert.equal(inBrowser.status, 503, p);
+      isPrivate(inBrowser, p);
+      assert.deepEqual(leaks(inBrowser.body), [], p);
+      if (p !== "/verified") {
+        assert.deepEqual(JSON.parse(inBrowser.body), { error: "receipts_unavailable" }, `${p} stays JSON for a browser`);
+        continue;
+      }
+      assert.match(inBrowser.headers.get("Content-Type"), /^text\/html/);
+      assert.match(inBrowser.body, /<h1>Scorecard not ready<\/h1>/);
+      assert.match(inBrowser.body, /<a class="cta" href="\/">Back to draft desk<\/a>/);
+      assert.match(inBrowser.body, /href="\/scorecard\.css"/);
+      assert.ok(!inBrowser.body.includes("receipts_unavailable"), "a judge in a browser never sees the raw error");
     }
   }
 });
@@ -248,6 +263,40 @@ test("public pages pass straight through to static assets and refuse writes", as
   assert.equal(home.body, "public asset /");
   assert.equal((await call("/results")).body, "public asset /results");
   assert.equal((await call("/", { method: "POST" })).status, 405);
+});
+
+test("unknown public URLs get a 404 HTML page with a heading and a way home, never an empty body", async () => {
+  const e = env({ ASSETS: { fetch: async () => new Response(null, { status: 404 }) } });
+  for (const p of ["/no-such-page", "/results/extra", "/assets/missing.js"]) {
+    const r = await call(p, { e });
+    assert.equal(r.status, 404, p);
+    assert.match(r.headers.get("Content-Type"), /^text\/html/, p);
+    assert.match(r.headers.get("Content-Security-Policy"), /default-src 'none'/, p);
+    assert.match(r.body, /<h1>Page not found<\/h1>/, p);
+    assert.match(r.body, /<a class="cta" href="\/">Back to draft desk<\/a>/, p);
+    assert.ok(r.body.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'), p);
+    assert.ok(r.body.includes('<link rel="stylesheet" href="/scorecard.css">'), p);
+    assert.deepEqual(leaks(r.body), [], p);
+  }
+  const head = await call("/no-such-page", { method: "HEAD", e });
+  assert.equal(head.status, 404);
+  assert.equal(head.body, "");
+  assert.equal((await call("/no-such-page", { method: "POST", e })).status, 405);
+});
+
+test("the judges sign-in page ships the favicon, a description, the fonts and a policy that lets them load", async () => {
+  for (const r of [await call("/verified"), await call("/verified/login", { method: "POST", form: { code: "nope-nope-nope" }, headers: { Origin: ORIGIN } })]) {
+    assert.equal(r.status, 401);
+    assert.match(r.headers.get("Content-Type"), /^text\/html/);
+    assert.ok(r.body.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'));
+    assert.match(r.body, /<meta name="description" content="[^"]{40,}">/);
+    assert.match(r.body, /<title>Sign in · WARGRAPH judges’ scorecard<\/title>/);
+    for (const sheet of ["/fonts/ui.css", "/fonts/mono.css", "/scorecard.css"]) assert.ok(r.body.includes(`<link rel="stylesheet" href="${sheet}">`), sheet);
+    const csp = r.headers.get("Content-Security-Policy");
+    for (const rule of ["default-src 'none'", "font-src 'self'", "img-src 'self'", "style-src 'self'"]) assert.ok(csp.includes(rule), rule);
+    assert.match(r.body, /<h1>Judges’ scorecard<\/h1>/);
+    assert.match(r.body, /<input name="code" type="password"/);
+  }
 });
 
 function privateMarkers(file) {

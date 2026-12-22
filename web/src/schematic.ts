@@ -1,4 +1,7 @@
-import type { Side } from "./fearless.ts";
+import { esc } from "./dom.ts";
+import { teamLabel } from "./names.ts";
+import { sideTeam } from "./scenario.ts";
+import type { Room } from "./warroom.ts";
 import type { Dragon } from "./history.ts";
 import { goldText, type GoldCurve, type MacroCohort } from "./macro.ts";
 
@@ -17,34 +20,30 @@ function arc(rate: number, side: "l" | "r"): string {
   return `M${x0.toFixed(1)},${y0.toFixed(1)} A${r},${r} 0 0 ${side === "l" ? 1 : 0} ${x1.toFixed(1)},${y1.toFixed(1)}`;
 }
 
-export function schematic(m: MacroCohort, rates: Record<Dragon, number> | null, us: Side): string {
-  const left = us === "blue" ? "us" : "them";
-  const right = us === "blue" ? "them" : "us";
-  const leftKey = us === "blue" ? "CV" : "HF";
-  const rightKey = us === "blue" ? "HF" : "CV";
-  const pressure = rates
-    ? `<path class="arc ${left}" d="${arc(rates.blue, "l")}"/><path class="arc ${right}" d="${arc(rates.red, "r")}"/><circle class="pulse ${rates[us] >= rates[us === "blue" ? "red" : "blue"] ? "us" : "them"}" cx="${CX}" cy="${CY}" r="20"/>`
-    : `<circle class="pit-off" cx="${CX}" cy="${CY}" r="30"/>`;
-  const towers = [92, 142, 258, 308].flatMap((x) => [42, 102, 162].map((y) => `<rect class="tower ${x < CX ? left : right}" x="${x - 4}" y="${y - 4}" width="8" height="8"/>`)).join("");
-  return `<div class="schem-box"><svg class="schem" viewBox="0 0 400 214" role="img" aria-label="Macro pressure schematic · ${m.label}">
+export function schematic(m: MacroCohort, rates: Record<Dragon, number>, { game, series }: Room): string {
+  const leftKey = esc(teamLabel(series, sideTeam(game, "blue").id).tag);
+  const rightKey = esc(teamLabel(series, sideTeam(game, "red").id).tag);
+  const pressure = `<path class="arc blue" d="${arc(rates.blue, "l")}"/><path class="arc red" d="${arc(rates.red, "r")}"/>`;
+  const towers = [92, 142, 258, 308].flatMap((x) => [42, 102, 162].map((y) => `<rect class="tower ${x < CX ? "blue" : "red"}" x="${x - 4}" y="${y - 4}" width="8" height="8"/>`)).join("");
+  return `<div class="schem-box"><svg class="schem" viewBox="0 0 400 214" role="img" aria-label="Map sketch of first-dragon pressure · ${m.label}">
     <rect class="river" x="186" y="18" width="28" height="170"/>
     <path class="lane" d="M46,58 L60,42 H340 L354,58"/>
     <path class="lane" d="M46,102 H354"/>
     <path class="lane" d="M46,146 L60,162 H340 L354,146"/>
     ${towers}
-    <rect class="base ${left}" x="14" y="62" width="32" height="80" rx="3"/>
-    <rect class="base ${right}" x="354" y="62" width="32" height="80" rx="3"/>
+    <rect class="base blue" x="14" y="62" width="32" height="80" rx="3"/>
+    <rect class="base red" x="354" y="62" width="32" height="80" rx="3"/>
     <polygon class="pit" points="200,58 214,66 214,82 200,90 186,82 186,66"/>
     <polygon class="pit dragon" points="200,128 216,137 216,155 200,164 184,155 184,137"/>
     ${pressure}
   </svg>${labels([
     [leftKey, 30, 54, "middle", "key"],
     [rightKey, 370, 54, "middle", "key"],
-    ["TOP", 64, 36, "start", ""],
-    ["MID", 336, 96, "end", ""],
-    ["BOT", 64, 198, "start", ""],
-    ["UPPER PIT", 180, 82, "end", ""],
-    ["DRAGON PIT", 336, 198, "end", "key"],
+    ["Top", 64, 36, "start", ""],
+    ["Mid", 336, 96, "end", ""],
+    ["Bot", 64, 198, "start", ""],
+    ["Upper pit", 180, 82, "end", ""],
+    ["Dragon pit", 336, 198, "end", "key"],
   ])}</div>`;
 }
 
