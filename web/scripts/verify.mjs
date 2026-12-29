@@ -28,7 +28,8 @@ const records = Array.from({ length: 6 }, (_, i) => ({
       name: "South",
       players: roster("South"),
       bans: i % 3 === 2 ? ["Gragas"] : ["Karma"],
-      picks: i < 2 ? ["Graves", "Elise", "Ahri", "Varus", "Leona"] : ["Jax", "Graves", "Ahri", "Varus", "Leona"],
+      picks:
+        i < 2 ? ["Graves", "Elise", "Ahri", "Varus", "Leona"] : ["Jax", "Graves", "Ahri", "Varus", "Leona"],
     },
   ],
 }));
@@ -119,14 +120,14 @@ after(async () => {
   rmSync(state, { recursive: true, force: true });
   assert.deepEqual(errors, []);
 });
-async function open(path = "/draft", phone = false, init) {
+async function open(path = "/draft", phone = false, init, source = fixture) {
   const p = await browser.newPage({
     viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
     hasTouch: phone,
   });
   p.setDefaultTimeout(5000);
   p.on("pageerror", (e) => errors.push(e.name));
-  await p.route("**/library.json", (r) => r.fulfill({ json: fixture }));
+  await p.route("**/library.json", (r) => r.fulfill({ json: source }));
   if (init) await p.addInitScript(init);
   await p.goto(base + path);
   await p.waitForSelector("footer");
@@ -137,8 +138,8 @@ const tab = (p, n) => p.locator('[data-tab="' + n + '"]').click();
 const nav = (p, n) => p.locator('[data-nav="' + n + '"]').click();
 const copy = async (p) => {
   await op(p, "share").click();
-  await p.locator("dialog input").waitFor();
-  const s = await p.locator("dialog input").inputValue();
+  await p.locator("[role=dialog] input").waitFor();
+  const s = await p.locator("[role=dialog] input").inputValue();
   await p.keyboard.press("Escape");
   return new URL(s).hash;
 };
@@ -173,7 +174,7 @@ for (const phone of [false, true])
         assert.equal(await p.locator('a[href*="verified"], footer a[href*="github.com"]').count(), 0);
       }
       await p.click('[data-select-team="1"]');
-      await p.locator("dialog input").fill(" eSt ");
+      await p.locator("[role=dialog] input").fill(" eSt ");
       await p.click("[data-team=East]");
       await create(p);
       const s = await series(p);
@@ -221,7 +222,7 @@ test("both teams hit a kept pick, flex costs both roles, role swaps and saved co
     ["JNG", "Graves"],
   ]) {
     await p.click('[data-slot="3-' + role + '"]');
-    await p.locator("dialog input").fill(name);
+    await p.locator("[role=dialog] input").fill(name);
     await p.click("[data-champ=" + name + "]");
   }
   await tab(p, "Draft");
@@ -235,7 +236,7 @@ test("both teams hit a kept pick, flex costs both roles, role swaps and saved co
   for (const c of ["Anivia", "Ziggs", "Jinx", "Corki", "Kai'Sa", "Varus"]) await choose(p, c);
   for (const [index, c] of ["Gnar", "Graves"].entries()) {
     await choose(p, c);
-    await p.locator("dialog [role=alert]").waitFor();
+    await p.locator("[role=dialog] [role=alert]").waitFor();
     await op(p, "override").click();
     assert.equal((await series(p)).games[0].actions.length, 7 + index);
   }
@@ -343,10 +344,10 @@ const publish = async (page, expected) => {
 
 test("two browsers exchange shared plans, pool edits and a conflicting save through a local SQLite Durable Object", async () => {
   const p = await open("/draft?space=new");
-  await p.locator("dialog input").fill("Test club");
+  await p.locator("[role=dialog] input").fill("Test club");
   await op(p, "create-space").click();
   await op(p, "copy").waitFor();
-  const space = new URL(await p.locator("dialog input").inputValue()).hash;
+  const space = new URL(await p.locator("[role=dialog] input").inputValue()).hash;
   await p.keyboard.press("Escape");
   await create(p);
   await p.locator("textarea").first().fill("one");
@@ -366,8 +367,8 @@ test("two browsers exchange shared plans, pool edits and a conflicting save thro
   await publish(p, 409);
   assert.equal((await series(p)).notes[0], "private");
   await op(p, "space").click();
-  p.once("dialog", (dialog) => dialog.accept());
   await op(p, "open-team").click();
+  await op(p, "confirm").click();
   const updated = await series(p);
   assert.equal(updated.notes[0], "two");
   assert(updated.teams[0].players[0].added.includes("Anivia"));
@@ -389,10 +390,11 @@ test("scouting shows recurring picks, bans and changes by game, and imports extr
   assert.deepEqual(await counts(1, "picks", "Ahri"), [2, 2]);
   assert.deepEqual(await counts(3, "bans", "Gragas"), [2, 2]);
   await p.click('[data-player="0"]');
-  await p.locator("dialog select").selectOption("EastTop");
+  await p.locator("[role=dialog] [role=combobox]").click();
+  await p.getByRole("option", { name: "EastTop", exact: true }).click();
   await p.keyboard.press("Escape");
   await op(p, "paste-pools").click();
-  await p.locator("dialog textarea").fill("Anivia, Orriana\n\n\n\nRakan");
+  await p.locator("[role=dialog] textarea").fill("Anivia, Orriana\n\n\n\nRakan");
   await op(p, "paste").click();
   assert((await p.locator("[role=status]").innerText()).includes("Orriana"));
   await op(p, "back").click();
@@ -417,7 +419,8 @@ test("a series in progress rejects nine picks, carries ten and respects an indep
   await op(p, "back").click();
   assert.equal(await rows.nth(0).inputValue(), catalog.slice(0, 5).join(", "));
   await rows.nth(1).fill(catalog.slice(5, 10).join(", "));
-  await p.locator("main select").nth(2).selectOption("red");
+  await p.getByRole("combobox", { name: "First pick", exact: true }).click();
+  await p.getByRole("option", { name: "South", exact: true }).click();
   await op(p, "create").click();
   await tab(p, "Draft");
   assert.equal(await p.locator('[data-option="' + catalog[0] + '"]').count(), 0);
@@ -464,7 +467,7 @@ test("a keep can move from a finished game to a later open slot", async () => {
   const keep = async (n) => {
     await p.click('[data-slot="' + n + '-SUP"]');
     await p.click("[data-champ=Rakan]");
-    assert.equal(await p.locator("dialog[open]").count(), 0);
+    assert.equal(await p.locator("[role=dialog]").count(), 0);
   };
   await keep(1);
   await tab(p, "Draft");
@@ -492,10 +495,10 @@ test("My team edits survive tab changes, reload, and creating another series", a
 });
 async function club(name = "Original") {
   const p = await open("/draft?space=new");
-  await p.locator("dialog input").fill(name);
+  await p.locator("[role=dialog] input").fill(name);
   await op(p, "create-space").click();
   await op(p, "copy").waitFor();
-  const hash = new URL(await p.locator("dialog input").inputValue()).hash;
+  const hash = new URL(await p.locator("[role=dialog] input").inputValue()).hash;
   await p.keyboard.press("Escape");
   return { p, hash };
 }
@@ -585,31 +588,32 @@ test("joining a second space retains the first through reload, and leaving can b
   await op(p, "space").click();
   const switcher = op(p, "spaces");
   await switcher.waitFor();
-  const roomNames = await switcher.locator("option").allTextContents();
+  await switcher.click();
+  const roomNames = await p.getByRole("option").allTextContents();
   assert(["Alpha", "Beta"].every((n) => roomNames.includes(n)));
-  await switcher.selectOption({ label: "Alpha" });
+  await p.getByRole("option", { name: "Alpha" }).click();
   await op(p, "copy").waitFor();
-  assert(new URL(await p.locator("dialog input").inputValue()).hash === a.hash);
-  p.once("dialog", (d) => d.dismiss());
+  assert(new URL(await p.locator("[role=dialog] input").inputValue()).hash === a.hash);
   await op(p, "leave").click();
-  assert(new URL(await p.locator("dialog input").inputValue()).hash === a.hash);
-  p.once("dialog", (d) => d.accept());
+  await op(p, "cancel").click();
+  assert(new URL(await p.locator("[role=dialog] input").inputValue()).hash === a.hash);
   await op(p, "leave").click();
+  await op(p, "confirm").click();
   await p.reload();
   await op(p, "space").click();
   await op(p, "copy").waitFor();
-  assert(new URL(await p.locator("dialog input").inputValue()).hash === b.hash);
+  assert(new URL(await p.locator("[role=dialog] input").inputValue()).hash === b.hash);
   await p.close();
   await b.p.close();
 });
 test("deletion on another device preserves the local draft without offering a nonexistent remote version", async () => {
   const { p, hash } = await published();
   const other = await open("/draft" + hash);
-  other.once("dialog", (dialog) => dialog.accept());
   const removal = other.waitForResponse(
     (r) => r.url().endsWith("/api/space") && r.request().postDataJSON().action === "remove",
   );
   await op(other, "remove-team").click();
+  await op(other, "confirm").click();
   assert.equal((await removal).status(), 200);
   await p.locator("textarea").first().fill("unsent");
   await publish(p, 410);
@@ -662,7 +666,11 @@ test("dense PDF identifies picks by role, names remaining options and includes t
     const expected = [last.actions, ...last.drafts].filter((actions) =>
       actions.some((pick) => pick.champion === a.champion),
     ).length;
-    assert.equal(text.split(role + a.champion.replace(/\s/g, "")).length - 1, expected, role + " " + a.champion);
+    assert.equal(
+      text.split(role + a.champion.replace(/\s/g, "")).length - 1,
+      expected,
+      role + " " + a.champion,
+    );
   }
   await task.destroy();
   await p.close();
@@ -711,7 +719,7 @@ test("keyboard drafting steps through search, undo/redo restores and clears, kep
   const p = await open();
   await create(p);
   await p.click('[data-slot="2-TOP"]');
-  await p.locator("dialog input").fill("Gnar");
+  await p.locator("[role=dialog] input").fill("Gnar");
   await p.click("[data-champ=Gnar]");
   await tab(p, "Draft");
   await p.keyboard.press("/");
@@ -759,9 +767,9 @@ test("keyboard drafting steps through search, undo/redo restores and clears, kep
   await p.keyboard.type("Gnar");
   await p.locator("[data-option=Gnar]").waitFor();
   await p.keyboard.press("Enter");
-  await p.locator("dialog [role=alert]").waitFor({ state: "visible" });
+  await p.locator("[role=dialog] [role=alert]").waitFor({ state: "visible" });
   await p.keyboard.press("Escape");
-  await p.locator("dialog [role=alert]").waitFor({ state: "hidden" });
+  await p.locator("[role=dialog] [role=alert]").waitFor({ state: "hidden" });
   s = await series(p);
   assert.equal(s.games[0].actions.length, 6);
   await p.keyboard.press("Escape");
@@ -769,9 +777,9 @@ test("keyboard drafting steps through search, undo/redo restores and clears, kep
   await p.keyboard.type("Gnar");
   await p.locator("[data-option=Gnar]").waitFor();
   await p.keyboard.press("Enter");
-  await p.locator("dialog [role=alert]").waitFor({ state: "visible" });
+  await p.locator("[role=dialog] [role=alert]").waitFor({ state: "visible" });
   await p.keyboard.press("Enter");
-  await p.locator("dialog [role=alert]").waitFor({ state: "hidden" });
+  await p.locator("[role=dialog] [role=alert]").waitFor({ state: "hidden" });
   s = await series(p);
   assert.equal(s.games[0].actions.length, 7);
   assert.equal(s.games[0].actions[6].champion, "Gnar");
@@ -779,13 +787,13 @@ test("keyboard drafting steps through search, undo/redo restores and clears, kep
 });
 test("keyboard guards block publish races, held Enter, dialog cancel, stale focus, summary Enter, and preserve/reset redo", async () => {
   const p = await open("/draft?space=new");
-  await p.locator("dialog input").fill("Guard club");
+  await p.locator("[role=dialog] input").fill("Guard club");
   await op(p, "create-space").click();
   await op(p, "copy").waitFor();
   await p.keyboard.press("Escape");
   await create(p);
   await p.click('[data-slot="2-TOP"]');
-  await p.locator("dialog input").fill("Gnar");
+  await p.locator("[role=dialog] input").fill("Gnar");
   await p.click("[data-champ=Gnar]");
   await tab(p, "Draft");
   await op(p, "commit").click();
@@ -800,7 +808,7 @@ test("keyboard guards block publish races, held Enter, dialog cancel, stale focu
   await p.keyboard.press("ArrowDown");
   await p.keyboard.press("Enter");
   resolve();
-  await p.getByText("Published to Guard club").waitFor();
+  await p.locator("main [role=status]").waitFor();
   assert.equal((await series(p)).games[0].actions.length, 1);
   await p.unroute("**/api/space");
   await p.reload();
@@ -819,9 +827,9 @@ test("keyboard guards block publish races, held Enter, dialog cancel, stale focu
   assert.equal(s.games[0].actions.length, 3);
   assert.equal(s.games[0].actions[2].champion, moved);
 
-  await p.locator(".actionLog summary").focus();
+  await p.locator("[data-history] summary").focus();
   await p.keyboard.press("Enter");
-  await p.locator(".actionLog[open]").waitFor();
+  await p.locator("[data-history][open]").waitFor();
   assert.equal((await series(p)).games[0].actions.length, 3);
 
   await p.keyboard.press("/");
@@ -839,15 +847,15 @@ test("keyboard guards block publish races, held Enter, dialog cancel, stale focu
   await p.keyboard.type("Gnar");
   await p.locator("[data-option=Gnar]").waitFor();
   await p.keyboard.down("Enter");
-  await p.locator("dialog [role=alert]").waitFor({ state: "visible" });
+  await p.locator("[role=dialog] [role=alert]").waitFor({ state: "visible" });
   await p.keyboard.down("Enter");
   await p.keyboard.up("Enter");
-  assert.equal(await p.locator("dialog [role=alert]").isVisible(), true);
-  assert.match(await p.locator(".actionLog summary").innerText(), /\b6 \/ 20\b/);
+  assert.equal(await p.locator("[role=dialog] [role=alert]").isVisible(), true);
+  assert.match(await p.locator("[data-history] summary").innerText(), /\b6 \/ 20\b/);
 
-  await p.getByRole("button", { name: "Choose another", exact: true }).focus();
+  await op(p, "cancel").focus();
   await p.keyboard.press("Enter");
-  await p.locator("dialog [role=alert]").waitFor({ state: "hidden" });
+  await p.locator("[role=dialog] [role=alert]").waitFor({ state: "hidden" });
   assert.equal((await series(p)).games[0].actions.length, 6);
 
   await p.keyboard.press("Escape");
@@ -870,8 +878,90 @@ test("keyboard guards block publish races, held Enter, dialog cancel, stale focu
   assert.equal(await op(p, "redo").isDisabled(), false);
   await op(p, "compare").click();
   await op(p, "save-draft").click();
-  await p.getByText("Swap with current").click();
+  await op(p, "swap-draft").click();
   await p.keyboard.press("Escape");
   assert.equal(await op(p, "redo").isDisabled(), true);
+  await p.close();
+});
+
+test("the featured ban and first pick consume the opponent's last two top regulars", async () => {
+  const source = structuredClone(fixture);
+  const actions = source.featured.replay[4].actions;
+  const ban = actions[2].champion,
+    pick = actions[6].champion;
+  for (const [i, row] of source.records.entries()) row.teams[1].picks[0] = i % 2 ? ban : pick;
+  const p = await open("/", true, undefined, source);
+  const left = p.locator("[data-left]");
+  assert.equal(await left.innerText(), "1");
+  await p.locator('[data-highlight="' + pick + '"]').tap();
+  assert.equal(await left.innerText(), "0");
+  await p.locator('[data-highlight="' + ban + '"]').tap();
+  assert.equal(await left.innerText(), "1");
+  await p.locator('a[href="/draft?replay=5"]').first().click();
+  const s = await series(p);
+  assert.equal(s.games.length, 5);
+  assert.deepEqual(s.games[4].actions, actions.slice(0, 2));
+  await p.close();
+});
+
+test("quick find moves between a series and the draft without committing keys in the palette", async () => {
+  const p = await open();
+  await create(p);
+  await p.keyboard.press("ControlOrMeta+k");
+  const box = p.getByRole("dialog").getByRole("combobox");
+  await box.fill("Draft");
+  await box.press("Enter");
+  await op(p, "commit").waitFor();
+  await p.keyboard.press("/");
+  await p.keyboard.type("Anivia");
+  await p.keyboard.press("ControlOrMeta+k");
+  await box.fill("Opponents");
+  await box.press("Enter");
+  await p.locator("[data-player]").first().waitFor();
+  assert.equal((await series(p)).games[0].actions.length, 0);
+  await nav(p, "Series");
+  await op(p, "commands").click();
+  await box.fill("North");
+  await box.press("Enter");
+  const saved = await series(p);
+  assert.deepEqual(
+    saved.teams.map((t) => t.name),
+    ["North", "South"],
+  );
+  await p.close();
+});
+
+test("draft A and B restore independent picks and can be swapped without losing the current line", async () => {
+  const p = await open();
+  await create(p);
+  await tab(p, "Draft");
+  for (const champion of ["Anivia", "Ziggs", "Jinx", "Corki", "Kai'Sa", "Varus"]) await choose(p, champion);
+  for (const champion of ["Gnar", "Graves"]) {
+    await choose(p, champion);
+    await op(p, "compare").click();
+    await op(p, "save-draft").click();
+    await p.keyboard.press("Escape");
+    await op(p, "undo").click();
+  }
+  await choose(p, "Rakan");
+  await op(p, "compare").click();
+  await op(p, "swap-draft").first().click();
+  const game = (await series(p)).games[0];
+  assert.equal(game.actions.at(-1).champion, "Gnar");
+  assert.deepEqual(
+    game.drafts.map((d) => d.at(-1).champion),
+    ["Rakan", "Graves"],
+  );
+  await p.close();
+});
+
+test("replay shortcuts follow the recorded actions and leave no editable draft behind", async () => {
+  const p = await open("/draft?replay=5");
+  await p.keyboard.press("ControlOrMeta+z");
+  assert.deepEqual((await series(p)).games[4].actions, replay[4].actions.slice(0, 1));
+  await p.keyboard.press("ControlOrMeta+Shift+z");
+  assert.deepEqual((await series(p)).games[4].actions, replay[4].actions.slice(0, 2));
+  await nav(p, "Series");
+  assert.equal(await op(p, "open").count(), 0);
   await p.close();
 });

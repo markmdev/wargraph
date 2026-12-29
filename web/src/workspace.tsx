@@ -1,5 +1,5 @@
-import { render } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useWindowKey } from "./shared-hooks/use-window-key.ts";
+import { useState, useMemo } from "react";
 import {
   Users,
   Plus,
@@ -9,10 +9,32 @@ import {
   Pencil,
   Trash2,
   Play,
-  ArrowLeft,
   Check,
   Upload,
-} from "lucide-preact";
+  Layers,
+  Radar,
+  UsersRound,
+  Command as CommandIcon,
+  ClipboardList,
+  Swords,
+  FileText,
+  Search,
+  Cloud,
+  LoaderCircle,
+} from "lucide-react";
+import { motion } from "motion/react";
+import { Button } from "./components/ui/button.tsx";
+import { Input } from "./components/ui/input.tsx";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs.tsx";
+import {
+  Command,
+  CommandInput,
+  CommandList,
+  CommandItem,
+  CommandGroup,
+  CommandEmpty,
+} from "./components/ui/command.tsx";
+import { cn } from "./lib/utils.ts";
 import { library, replay, scout, type Library } from "./library.ts";
 import {
   current,
@@ -38,16 +60,24 @@ import {
   type Remote,
   type Saved,
 } from "./storage.ts";
-import { Brand, Failure, Footer, LinkBox, Modal, root } from "./ui.tsx";
+import { Brand, Footer, mount } from "./ui.tsx";
+import { Failure, LinkBox, Modal, useDecision, IconButton } from "./forms.tsx";
 import { Setup, Teams } from "./teams.tsx";
-import { Plan, Brief } from "./plan.tsx";
+import { Brief } from "./brief.tsx";
+import { Plan } from "./plan.tsx";
 import { Draft } from "./draft.tsx";
-import { Conflict, Removed, connect, publish, loadShared, SpaceDialog } from "./spaces.tsx";
-import "./workspace.css";
+import { Conflict, Removed, publish, loadShared } from "./space-api.ts";
+import { SpaceDialog } from "./spaces.tsx";
+import { useSpaceInvite } from "./shared-hooks/use-team-spaces.ts";
 
 const label = (s: Series) => s.title || s.teams.map((t) => t.name).join(" vs ");
 const summary = (s: Series) =>
-  "Best of " + s.best + " · " + (done(s) ? "Final" : "Game " + current(s).number) + " · " + score(s).join("–");
+  "Best of " +
+  s.best +
+  " · " +
+  (done(s) ? "Final" : "Game " + current(s).number) +
+  " · " +
+  score(s).join("–");
 const params = new URLSearchParams(location.search);
 function start(lib: Library) {
   const loaded = restore();
@@ -70,6 +100,9 @@ function start(lib: Library) {
   return { ...loaded, fresh, mode: loaded.list.length ? "list" : "new", s: fresh() };
 }
 function Workspace({ lib }: { lib: Library }) {
+  const [decide, prompt] = useDecision();
+  const [palette, command] = useState(false);
+  const [rename, renaming] = useState<Saved | null>(null);
   const [initial] = useState(() => start(lib));
   const [mode, show] = useState(initial.mode),
     [s, set] = useState(initial.s);
@@ -79,10 +112,11 @@ function Workspace({ lib }: { lib: Library }) {
       : "Plan",
   );
   const [saved, save] = useState(initial.list),
-    [id, useId] = useState("");
+    [id, setId] = useState("");
   const [warning, warn] = useState(initial.warning),
     [share, link] = useState<Series | null>(null);
   const [last, deleted] = useState<Saved | null>(null);
+  const [setupKey, resetSetup] = useState(0);
   const [roster, setRoster] = useState(initial.team);
   const [rooms, join] = useState<Membership[]>(initial.rooms);
   const [spaces, dialog] = useState(params.get("space") === "new");
@@ -113,32 +147,10 @@ function Workspace({ lib }: { lib: Library }) {
     dialog(false);
     clean();
   }
-  useEffect(() => {
-    const invite = location.hash.startsWith("#space=") ? location.hash.slice(7) : "";
-    async function joinSpaces() {
-      const previous = initial.legacySpace;
-      if (previous && previous !== invite) {
-        try {
-          selectSpace(await connect(previous));
-        } catch (error) {
-          warn((error as Error).message);
-        }
-      }
-      if (invite) {
-        try {
-          selectSpace(await connect(invite));
-          clean();
-          dialog(true);
-        } catch (error) {
-          warn((error as Error).message);
-        }
-      }
-    }
-    void joinSpaces();
-    const changed = () => location.reload();
-    addEventListener("hashchange", changed);
-    return () => removeEventListener("hashchange", changed);
-  }, []);
+  useSpaceInvite(initial.legacySpace, selectSpace, warn, () => {
+    clean();
+    dialog(true);
+  });
   function nav(next: View) {
     viewAs(next);
     if (!inside && next !== "Plan" && !setup) {
@@ -147,21 +159,27 @@ function Workspace({ lib }: { lib: Library }) {
     }
     scrollTo({ top: 0, behavior: "instant" });
   }
-  function leave(where: string) {
-    if (lost && !confirm("Changes haven’t been saved. Leave this series?")) return;
+  async function leave(where: string) {
+    if (
+      lost &&
+      !(await decide("Leave this series?", "Changes haven’t been saved. Copy a link to keep them.", "Leave"))
+    )
+      return;
     clean();
     show(where);
+    if (where === "new") resetSetup((k) => k + 1);
     viewAs("Plan");
     set(initial.fresh(roster));
-    useId("");
+    setId("");
     status("");
     stale(false);
     failed(false);
     scrollTo({ top: 0, behavior: "instant" });
   }
   function open(entry: Saved, next: View = "Plan") {
+    failed(false);
     clean();
-    useId(entry.id);
+    setId(entry.id);
     set(entry.series);
     show("saved");
     viewAs(next);
@@ -182,8 +200,12 @@ function Workspace({ lib }: { lib: Library }) {
     open(entry, next);
     persist(entry);
   }
-  function openShared(series: Series, remote: Remote) {
-    if (lost && !confirm("Leave unsaved changes?")) return;
+  async function openShared(series: Series, remote: Remote) {
+    if (
+      lost &&
+      !(await decide("Leave unsaved changes?", "This version couldn’t be saved on your device.", "Leave"))
+    )
+      return;
     const existing = saved.find((v) => v.remote?.space === remote.space && v.remote.id === remote.id);
     if (existing?.remote) {
       if (existing.remote.version === remote.version) {
@@ -192,9 +214,11 @@ function Workspace({ lib }: { lib: Library }) {
       }
       if (
         existing.remote.dirty !== false &&
-        !confirm(
-          "Replace your unpublished edits with the team’s latest version? Cancel to keep editing your local version.",
-        )
+        !(await decide(
+          "Replace unpublished edits?",
+          "Loading the team’s latest version will replace your local changes.",
+          "Replace",
+        ))
       ) {
         open(existing);
         return;
@@ -210,7 +234,9 @@ function Workspace({ lib }: { lib: Library }) {
     if (view === "My team" || (setup && next.teams[0].name !== s.teams[0].name)) {
       setRoster(next.teams[0]);
       if (!saveTeam(next.teams[0]))
-        warn("Your team changes are only available in this tab. Create a series and copy its link to keep them.");
+        warn(
+          "Your team changes are only available in this tab. Create a series and copy its link to keep them.",
+        );
     }
     if (setup) {
       set(next);
@@ -229,53 +255,6 @@ function Workspace({ lib }: { lib: Library }) {
     });
     if (shared && !conflict) status("Changes on this device");
   };
-  function rowMenu(entry: Saved) {
-    return (
-      <div class="row">
-        <button
-          class="icon"
-          aria-label="Rename"
-          onClick={() => {
-            const title = prompt("Series name", label(entry.series))?.trim();
-            if (title)
-              persist({
-                ...entry,
-                remote: entry.remote ? { ...entry.remote, dirty: true } : undefined,
-                series: { ...entry.series, title: title.slice(0, 60) },
-                updated: Date.now(),
-              });
-          }}
-        >
-          <Pencil />
-        </button>
-        <button
-          class="icon"
-          aria-label="Duplicate"
-          onClick={() => persist(item({ ...entry.series, title: (label(entry.series) + " copy").slice(0, 60) }))}
-        >
-          <Copy />
-        </button>
-        <button class="icon" aria-label="Share" onClick={() => link(entry.series)}>
-          <Link2 />
-        </button>
-        <button
-          class="icon"
-          data-op="delete"
-          aria-label="Delete"
-          onClick={() => {
-            if (!remove(entry.id)) {
-              warn("Couldn’t remove that series from your browser.");
-              return;
-            }
-            save(saved.filter((v) => v.id !== entry.id));
-            deleted(entry);
-          }}
-        >
-          <Trash2 />
-        </button>
-      </div>
-    );
-  }
   function keepLocal() {
     persist({ id, series: s, updated: Date.now() });
     stale(false);
@@ -298,7 +277,9 @@ function Workspace({ lib }: { lib: Library }) {
       if (error instanceof Removed) keepLocal();
       stale(error instanceof Conflict);
       status(
-        error instanceof Removed ? error.message + " You still have your local copy." : (error as Error).message,
+        error instanceof Removed
+          ? error.message + " You still have your local copy."
+          : (error as Error).message,
       );
     } finally {
       wait(false);
@@ -309,7 +290,7 @@ function Workspace({ lib }: { lib: Library }) {
     wait(true);
     try {
       const latest = await loadShared(destination, shared.id);
-      openShared(latest.series, latest.remote);
+      await openShared(latest.series, latest.remote);
     } catch (error) {
       if (error instanceof Removed) keepLocal();
       status((error as Error).message);
@@ -317,69 +298,139 @@ function Workspace({ lib }: { lib: Library }) {
       wait(false);
     }
   }
+
+  const sections = [
+    ["Series", Layers],
+    ["Opponents", Radar],
+    ["My team", UsersRound],
+  ] as const;
+  const tabs = [
+    ["Plan", ClipboardList],
+    ["Draft", Swords],
+    ["Match brief", FileText],
+  ] as const;
+  useWindowKey((event: KeyboardEvent) => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || event.repeat) return;
+    if (
+      busy ||
+      share ||
+      spaces ||
+      prompt ||
+      rename ||
+      (event.target instanceof Element && event.target.closest('[role="dialog"], [role="listbox"]'))
+    )
+      return;
+    event.preventDefault();
+    command(true);
+  });
+  const goto = (n: View | "Series") => (n === "Series" ? leave("list") : nav(n));
+  const commands = [
+    ...sections.map(([n, Icon]) => ({ name: n, Icon, run: () => goto(n) })),
+    ...(inside ? tabs.map(([n, Icon]) => ({ name: n, Icon, run: () => nav(n) })) : []),
+    { name: "New series", Icon: Plus, run: () => leave("new") },
+    { name: "Team space", Icon: Users, run: () => dialog(true) },
+    ...(inside ? [{ name: "Share series", Icon: Link2, run: () => link(s) }] : []),
+  ];
   return (
-    <div class="workspace">
-      <header inert={busy}>
-        <div class="wrap between">
+    <div className="flex min-h-dvh flex-col text-sm print:block print:min-h-0">
+      <header inert={busy} className="border-b bg-card/60 print:hidden">
+        <div className="mx-auto flex max-w-[1336px] flex-wrap items-center gap-x-2 px-4 py-2.5 md:flex-nowrap md:px-8 md:py-3">
           <Brand />
-          <nav>
-            {(["Series", "Opponents", "My team"] as const).map((n) => (
-              <button
-                data-nav={n}
-                class={n === (scoutView ? view : "Series") ? "active" : ""}
-                onClick={() => (n === "Series" ? leave("list") : nav(n))}
-              >
-                {n}
-              </button>
-            ))}
+          <nav className="order-last mt-2 flex w-full gap-1 md:order-none md:mt-0 md:ml-4 md:w-auto lg:ml-8">
+            {sections.map(([name, Icon]) => {
+              const active = name === (scoutView ? view : "Series");
+              return (
+                <Button
+                  key={name}
+                  data-nav={name}
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    "relative flex-1 text-muted-foreground hover:text-white",
+                    active && "text-white",
+                  )}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => goto(name)}
+                >
+                  {active && (
+                    <motion.span layoutId="nav" className="absolute inset-0 rounded-lg bg-white/[.075]" />
+                  )}
+                  <Icon />
+                  {name}
+                </Button>
+              );
+            })}
           </nav>
-          <div class="row">
-            <button
-              class="plain"
+          <div className="ml-auto flex items-center gap-1 sm:gap-2">
+            <Button
+              data-op="commands"
+              aria-label="Commands"
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground max-lg:size-8 max-lg:p-0 lg:mr-2 lg:border"
+              onClick={() => command(true)}
+            >
+              <Search />
+              <span className="hidden items-center gap-2 lg:inline-flex">
+                Quick find{" "}
+                <kbd className="flex items-center gap-0.5 font-sans text-xs">
+                  <CommandIcon className="size-3" />K
+                </kbd>
+              </span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               data-op="space"
-              title={space?.name ?? "Team space"}
               aria-label="Team space"
+              className="max-w-42 max-sm:size-8 max-sm:p-0"
               onClick={() => dialog(true)}
             >
               <Users />
-              <span>{space?.name ?? "Team space"}</span>
-            </button>
-            <button class="primary" data-op="new" onClick={() => leave("new")}>
+              <span className="hidden truncate sm:inline">{space?.name ?? "Team space"}</span>
+            </Button>
+            <Button size="sm" data-op="new" onClick={() => leave("new")}>
               <Plus />
               New series
-            </button>
+            </Button>
           </div>
         </div>
       </header>
-      <main class="wrap stack" inert={busy}>
+      <main
+        className={cn(
+          "mx-auto w-full max-w-[1336px] flex-1 space-y-4 px-4 pt-5 pb-12 wrap-anywhere md:px-8 md:pt-6 print:m-0 print:space-y-0 print:p-0",
+          !inside && "max-w-[1190px] md:pt-9",
+        )}
+        inert={busy}
+      >
         {warning && (
-          <div class="warning between wrapRow" role="alert">
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-lg bg-orange-300/10 px-4 py-3 text-orange-200 print:hidden"
+          >
             {warning}
-            {inside && <button onClick={() => link(s)}>Copy link</button>}
+            {inside && (
+              <Button size="sm" variant="outline" onClick={() => link(s)}>
+                Copy link
+              </Button>
+            )}
           </div>
         )}
         {mode === "bad" && (
-          <div class="stack">
-            <h2>This link doesn’t open a series.</h2>
-            <button onClick={() => leave("list")}>Go to your series</button>
+          <div className="space-y-4">
+            <h1 className="text-2xl">This link doesn’t open a series.</h1>
+            <Button onClick={() => leave("list")}>Go to your series</Button>
           </div>
         )}
         {mode === "list" && (
           <>
-            <h1>Series</h1>
-            {!saved.length && (
-              <div class="empty stack">
-                <h2>Plan your first series.</h2>
-                <p>Choose an opponent and see their champion pools.</p>
-                <button class="primary" onClick={() => leave("new")}>
-                  New series
-                </button>
-              </div>
-            )}
+            <h1 className="text-3xl font-semibold tracking-tight">Series</h1>
             {last && (
-              <div class="between">
-                <span>Series deleted</span>
-                <button
+              <div className="flex items-center justify-between rounded-lg bg-primary/10 px-4 py-2">
+                Series deleted
+                <Button
+                  variant="ghost"
+                  size="sm"
                   data-op="restore"
                   onClick={() => {
                     persist(last);
@@ -387,108 +438,217 @@ function Workspace({ lib }: { lib: Library }) {
                   }}
                 >
                   Undo
-                </button>
+                </Button>
               </div>
             )}
-            <div class="saved">
-              {saved.map((entry) => (
-                <article key={entry.id}>
-                  <button data-op="open" onClick={() => open(entry)}>
-                    <div>
-                      <h3>{label(entry.series)}</h3>
-                      <p>{summary(entry.series)}</p>
+            {!saved.length ? (
+              <div className="space-y-3 rounded-xl border bg-card px-4 py-14 text-center">
+                <Layers className="mx-auto size-8 text-primary" />
+                <h2 className="text-xl font-semibold">Plan your first series</h2>
+                <p className="text-muted-foreground">Choose an opponent to see their champion pools.</p>
+                <Button onClick={() => leave("new")}>
+                  <Plus />
+                  New series
+                </Button>
+              </div>
+            ) : (
+              <div className="divide-y overflow-hidden rounded-xl border bg-card">
+                {saved.map((entry) => (
+                  <article
+                    key={entry.id}
+                    className="flex flex-wrap items-center gap-2 px-4 py-3 hover:bg-white/[.025] sm:px-5"
+                  >
+                    <button
+                      data-op="open"
+                      className="flex min-w-0 grow items-center gap-3 text-left max-sm:w-full"
+                      onClick={() => open(entry)}
+                    >
+                      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                        {entry.remote ? <Cloud size={18} /> : <Swords size={18} />}
+                      </span>
+                      <span className="flex-1">
+                        <b className="block text-base">{label(entry.series)}</b>
+                        <span className="text-muted-foreground">{summary(entry.series)}</span>
+                      </span>
+                      <ChevronRight className="size-4 text-muted-foreground" />
+                    </button>
+                    <div className="ml-auto flex gap-1 text-muted-foreground sm:ml-4 sm:border-l sm:pl-3">
+                      <IconButton label="Rename" onClick={() => renaming(entry)}>
+                        <Pencil />
+                      </IconButton>
+                      <IconButton
+                        label="Duplicate"
+                        onClick={() =>
+                          persist(
+                            item({ ...entry.series, title: (label(entry.series) + " copy").slice(0, 60) }),
+                          )
+                        }
+                      >
+                        <Copy />
+                      </IconButton>
+                      <IconButton label="Share" onClick={() => link(entry.series)}>
+                        <Link2 />
+                      </IconButton>
+                      <IconButton
+                        label="Delete"
+                        data-op="delete"
+                        onClick={() => {
+                          if (!remove(entry.id)) {
+                            warn("Couldn’t remove that series from your browser.");
+                            return;
+                          }
+                          save(saved.filter((v) => v.id !== entry.id));
+                          deleted(entry);
+                        }}
+                      >
+                        <Trash2 />
+                      </IconButton>
                     </div>
-                    <ChevronRight />
-                  </button>
-                  {rowMenu(entry)}
-                </article>
-              ))}
-            </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </>
         )}
         {setup && (
           <div hidden={scoutView}>
-            <Setup s={s} edit={edit} data={data} start={create} scout={(i) => nav(i ? "Opponents" : "My team")} />
+            <Setup
+              key={setupKey}
+              s={s}
+              edit={edit}
+              data={data}
+              start={create}
+              scout={(i) => nav(i ? "Opponents" : "My team")}
+            />
           </div>
         )}
         {!inside && !scoutView && mode !== "bad" && (
-          <a class="played between" href="/draft?replay=5">
-            <div>
-              <div class="eyebrow">LCS Spring Playoffs · 23 May 2026</div>
-              <h2>
-                Cloud9 <span>3 – 2</span> FlyQuest
-              </h2>
-            </div>
-            <span class="btn">
-              <Play />
+          <a
+            href="/draft?replay=5"
+            className="group relative isolate mt-6 flex items-center justify-between gap-3 overflow-hidden rounded-2xl border bg-card p-4 sm:px-6 sm:py-5"
+          >
+            <img
+              alt=""
+              src="/Anivia.jpg"
+              className="absolute inset-y-0 right-0 -z-10 h-full w-[75%] mask-l-from-35% object-cover opacity-65 transition duration-500 group-hover:scale-105"
+            />
+            <span>
+              <span className="text-xs text-muted-foreground">LCS Spring Playoffs / 23 May 2026</span>
+              <strong className="mt-1 block text-base tracking-tight sm:text-xl">
+                Cloud9 <span className="mx-1 text-primary">3–2</span> FlyQuest
+              </strong>
+            </span>
+            <span className="flex shrink-0 items-center gap-2 rounded-lg border border-white/25 bg-black/55 px-3 py-2 text-xs font-semibold backdrop-blur-md sm:text-sm">
+              <Play size={13} className="fill-current" />
               Replay Game 5
             </span>
           </a>
         )}
         {inside && (
-          <div class="seriesHead stack">
-            <div class="between wrapRow">
+          <div className="space-y-3 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <button class="back" onClick={() => leave("list")}>
-                  <ArrowLeft /> Series
-                </button>
-                <h1>{label(s)}</h1>
-                <p>
+                <h1 className="text-2xl font-semibold tracking-[-.035em]">{label(s)}</h1>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">
                   {summary(s)}
-                  {s.before ? " · " + (mode === "replay" ? "23 May 2026 replay" : "Pools before " + s.before) : ""}
+                  {s.before
+                    ? " · " + (mode === "replay" ? "23 May 2026 replay" : "Pools before " + s.before)
+                    : ""}
                 </p>
               </div>
-              <div class="row wrapRow">
+              <div className="flex flex-wrap items-center gap-2">
                 {mode !== "saved" && (
-                  <button data-op="save-copy" onClick={() => create(s, view)}>
+                  <Button size="sm" variant="outline" data-op="save-copy" onClick={() => create(s, view)}>
                     <Copy />
                     Save a copy
-                  </button>
+                  </Button>
                 )}
                 {mode === "saved" && !lost && (
-                  <small class="row">
-                    <Check />
+                  <small className="mr-2 hidden items-center gap-1 text-muted-foreground sm:flex">
+                    <Check size={14} className="text-success" />
                     Saved on device
                   </small>
                 )}
                 {destination && mode === "saved" && (
-                  <button disabled={busy} data-op="publish" onClick={push}>
-                    <Upload />
-                    {shared ? "Update " + destination.name : "Publish to team"}
-                  </button>
+                  <Button size="sm" disabled={busy} data-op="publish" className="max-w-52" onClick={push}>
+                    {busy ? <LoaderCircle className="animate-spin" /> : <Upload />}
+                    <span className="truncate">
+                      {shared ? "Update " + destination.name : "Publish to team"}
+                    </span>
+                  </Button>
                 )}
-                <button data-op="share" onClick={() => link(s)}>
+                <Button size="sm" variant="outline" data-op="share" onClick={() => link(s)}>
                   <Link2 />
                   Share
-                </button>
+                </Button>
               </div>
             </div>
             {sync && (
-              <div class="between wrapRow" role="status">
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-4 py-3"
+                role="status"
+              >
                 {sync}
                 {conflict && (
-                  <div class="row">
+                  <div className="flex flex-wrap gap-2">
                     {destination && (
-                      <button data-op="load-latest" onClick={loadLatest}>
+                      <Button size="sm" data-op="load-latest" onClick={loadLatest}>
                         Load team series
-                      </button>
+                      </Button>
                     )}
-                    <button data-op="keep-local" onClick={keepLocal}>
+                    <Button size="sm" variant="outline" data-op="keep-local" onClick={keepLocal}>
                       Keep mine as a copy
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
             )}
-            {mode === "link" && <p>Shared by link. Edits save as a separate copy.</p>}
-            <nav class="tabs">
-              {(["Plan", "Draft", "Match brief"] as const).map((n) => (
-                <button data-tab={n} class={view === n ? "active" : ""} onClick={() => nav(n)}>
-                  {n}
-                </button>
-              ))}
-            </nav>
+            {mode === "link" && (
+              <p className="text-primary">Shared by link. Edits save as a separate copy.</p>
+            )}
           </div>
+        )}
+        {inside && (
+          <Tabs
+            value={scoutView ? "" : view}
+            onValueChange={(v) => nav(v as View)}
+            className="gap-4 print:block"
+          >
+            <div className="border-b print:hidden">
+              <TabsList variant="line" aria-label="Series" className="gap-3 px-0 sm:gap-5">
+                {tabs.map(([name, Icon]) => (
+                  <TabsTrigger key={name} value={name} data-tab={name} className="px-1 after:bg-primary">
+                    <Icon />
+                    {name}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            <TabsContent value="Plan">
+              <Plan s={s} edit={edit} draft={() => nav("Draft")} />
+            </TabsContent>
+            <TabsContent value="Draft">
+              <Draft
+                key={current(s).number}
+                s={s}
+                edit={edit}
+                plan={() => nav("Plan")}
+                data={data}
+                lib={lib}
+                modalOpen={Boolean(share || spaces || busy || palette || prompt)}
+                replaying={mode === "replay"}
+                showResult={() => {
+                  const result = structuredClone(s);
+                  finish(result, lib.featured.replay[current(s).number - 1].winner!);
+                  set(result);
+                }}
+                advance={(n, step) => set(replay(lib, n, step))}
+              />
+            </TabsContent>
+            <TabsContent value="Match brief">
+              <Brief s={s} share={() => link(s)} />
+            </TabsContent>
+          </Tabs>
         )}
         {scoutView && (
           <Teams
@@ -501,27 +661,36 @@ function Workspace({ lib }: { lib: Library }) {
             action={setup ? "Set up series" : "Back to plan"}
           />
         )}
-        {inside && view === "Plan" && <Plan s={s} edit={edit} draft={() => nav("Draft")} />}
-        {inside && view === "Draft" && (
-          <Draft
-            s={s}
-            edit={edit}
-            plan={() => nav("Plan")}
-            data={data}
-            lib={lib}
-            modalOpen={Boolean(share || spaces || busy)}
-            replaying={mode === "replay"}
-            showResult={() => {
-              const result = structuredClone(s);
-              finish(result, lib.featured.replay[current(s).number - 1].winner!);
-              set(result);
-            }}
-            advance={(n, step) => set(replay(lib, n, step))}
-          />
-        )}
-        {inside && view === "Match brief" && <Brief s={s} share={() => link(s)} />}
       </main>
       <Footer />
+      {rename && (
+        <Modal title="Rename series" close={() => renaming(null)}>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const title = String(new FormData(e.currentTarget).get("title") ?? "").trim();
+              if (!title) return;
+              persist({
+                ...rename,
+                remote: rename.remote ? { ...rename.remote, dirty: true } : undefined,
+                series: { ...rename.series, title },
+                updated: Date.now(),
+              });
+              renaming(null);
+            }}
+          >
+            <Input
+              name="title"
+              aria-label="Series name"
+              required
+              maxLength={60}
+              defaultValue={label(rename.series).slice(0, 60)}
+            />
+            <Button>Save</Button>
+          </form>
+        </Modal>
+      )}
       {share && (
         <Modal title="Share this series" close={() => link(null)}>
           <p>Anyone with the link can open a copy, including your notes. Your version won’t change.</p>
@@ -541,12 +710,59 @@ function Workspace({ lib }: { lib: Library }) {
           load={openShared}
         />
       )}
+      {palette && (
+        <Modal title="Quick find" close={() => command(false)} className="sm:max-w-xl">
+          <Command className="[&_[cmdk-item]]:p-2.5">
+            <CommandInput aria-label="Find a command or series" placeholder="Find a command or series…" />
+            <CommandList className="max-h-[45dvh]">
+              <CommandEmpty>No commands or series found.</CommandEmpty>
+              <CommandGroup heading="Go to">
+                {commands.map(({ name, Icon, run }) => (
+                  <CommandItem
+                    key={name}
+                    value={name}
+                    data-command={name}
+                    onSelect={() => {
+                      command(false);
+                      run();
+                    }}
+                  >
+                    <Icon />
+                    {name}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              {saved.length > 0 && (
+                <CommandGroup heading="Saved series">
+                  {saved.map((entry) => (
+                    <CommandItem
+                      key={entry.id}
+                      value={entry.id}
+                      keywords={[label(entry.series)]}
+                      onSelect={() => {
+                        command(false);
+                        open(entry);
+                      }}
+                    >
+                      <Swords />
+                      {label(entry.series)}
+                      <span className="ml-auto text-xs text-muted-foreground">{summary(entry.series)}</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )}
+            </CommandList>
+            <div className="border-t pt-3 text-xs text-muted-foreground">
+              ↑ ↓ Navigate　 ↵ Open　 Esc Close
+            </div>
+          </Command>
+        </Modal>
+      )}
+      {prompt}
     </div>
   );
 }
-library()
-  .then((lib) => render(<Workspace lib={lib} />, root))
-  .catch((error) => {
-    console.error("Workspace unavailable", error.name);
-    render(<Failure />, root);
-  });
+library().then(
+  (lib) => mount(<Workspace lib={lib} />),
+  () => mount(<Failure />),
+);
