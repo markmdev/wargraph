@@ -1,7 +1,19 @@
-import { defineConfig } from "vite"
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  build: { target: "es2022", rollupOptions: { input: ["index.html","draft.html"] } },
+  plugins: [react(), tailwindcss()],
+  build: {
+    rolldownOptions: {
+      input: ["index.html", "draft.html"],
+      output: {
+        codeSplitting: {
+          groups: [{ name: "react", test: /node_modules\/(react|react-dom|scheduler)\// }],
+        },
+      },
+    },
+  },
   server: { host: "127.0.0.1" },
-  preview: { host: "127.0.0.1" }
-})
+  preview: { host: "127.0.0.1" },
+});

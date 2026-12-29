@@ -120,6 +120,8 @@ A cross-family review reproduced five keyboard edge-case bugs in Chromium agains
 | Global `Enter` excluded `button` and `a`, not `summary` | Focusing `"Draft history"` and pressing `Enter` recorded a pick instead of opening history | Commit on `Enter` only when focus is on the search input or `document.body` |
 | Redo role preservation, role-swap reset and Compare swap reset lacked browser coverage | Removing those paths still left tests green; the added `series.test.ts` test only exercised unchanged `play()` | Replaced the no-op unit test with browser assertions covering all five bugs and all three Redo contracts |
 
+After this Junie session, the planner moved from Preact to React 19, Tailwind v4 and shadcn/ui. The table above describes the original Preact fixes.
+
 ## 3. Project history outside Junie (Claude Code and Codex)
 
 ### Pivot: WARBOOK → WARGRAPH

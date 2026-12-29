@@ -1,7 +1,7 @@
-import { useState } from "preact/hooks";
-import { ArrowRight, Plus, LockKeyhole, Printer, RotateCcw } from "lucide-preact";
+import { useState } from "react";
+import { ArrowRight, Plus, LockKeyhole, SlidersHorizontal, RotateCcw } from "lucide-react";
 import { ROLES, ROLE_LABEL, type Role } from "./champions.ts";
-import { picksOf, locksBefore } from "./fearless.ts";
+import { locksBefore } from "./fearless.ts";
 import {
   conflicts,
   counts,
@@ -9,7 +9,6 @@ import {
   done,
   excludedFor,
   regulars,
-  remaining,
   reopen,
   score,
   setKeep,
@@ -18,9 +17,13 @@ import {
   type Game,
   type Series,
 } from "./series.ts";
-import { ChampionPicker, Face, Lane, Modal } from "./ui.tsx";
+import { Face, Lane } from "./ui.tsx";
+import { ChampionPicker, Modal, useDecision } from "./forms.tsx";
 import { Assignment } from "./teams.tsx";
 
+import { Button } from "./components/ui/button.tsx";
+import { cn } from "./lib/utils.ts";
+import { motion } from "motion/react";
 export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => void }) {
   const g = current(s);
   const [slot, choose] = useState<{ game: number; role: Role } | null>(null);
@@ -29,11 +32,18 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
   const keeps = s.keeps.filter((k) => k.game === slot?.game && k.role === slot.role);
   const ended = done(s);
   const games = ended ? s.games.length : s.best;
+
+  const [decide, prompt] = useDecision();
+  function removeKeep(name: string) {
+    edit((t) => {
+      t.keeps = t.keeps.filter((k) => k.champion !== name);
+    });
+  }
   return (
-    <div class="stack">
-      <div class="between wrapRow">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2>
+          <h2 className="text-xl font-semibold tracking-tight">
             {ended
               ? s.teams[seatWinner(g)].name +
                 " won " +
@@ -42,84 +52,152 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
                   .join("–")
               : "Series plan"}
           </h2>
-          <p>{ended ? "Review the draft for each game." : "Choose a slot to keep a champion for that game."}</p>
+          <p className="mt-1 text-muted-foreground">
+            {ended ? "Review the draft for each game." : "Choose a slot to keep a champion for that game."}
+          </p>
         </div>
         {!ended && (
-          <div class="row">
+          <div className="flex flex-wrap gap-2">
             {!g.actions.length && !g.drafts.length && (
-              <button onClick={() => set(true)}>Side &amp; pick order</button>
+              <Button size="sm" variant="outline" onClick={() => set(true)}>
+                <SlidersHorizontal />
+                Side &amp; pick order
+              </Button>
             )}
-            <button class="primary" data-op="draft" onClick={draft}>
+            <Button size="sm" data-op="draft" onClick={draft}>
               Draft Game {g.number}
               <ArrowRight />
-            </button>
+            </Button>
           </div>
         )}
       </div>
-      <div class="planGrid" style={{ "--games": games }}>
+      {s.keeps.map((k) => {
+        if (s.games[k.game - 1]?.winner) return null;
+        const conflict = conflicts(s, k);
+        return (
+          conflict && (
+            <div
+              key={k.champion}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-orange-300/10 px-4 py-3 text-orange-200"
+              role="alert"
+            >
+              {conflict.team} {conflict.kind === "pick" ? "picked" : "banned"} {k.champion} in Game{" "}
+              {conflict.game}. You planned it for Game {k.game}.
+              <Button variant="outline" size="sm" onClick={() => removeKeep(k.champion)}>
+                Remove from plan
+              </Button>
+            </div>
+          )
+        );
+      })}
+      <div
+        className={cn(
+          "grid gap-3 sm:grid-cols-2 md:grid-cols-3",
+          games === 5 && "lg:grid-cols-5",
+          games === 4 && "lg:grid-cols-4",
+          games === 2 && "md:grid-cols-2",
+        )}
+      >
         {Array.from({ length: games }, (_, i) => {
           const n = i + 1,
             game = s.games[i];
           const locked = locksBefore(s.games, n);
           for (const kept of s.keeps)
-            if (kept.game < n && !s.games[kept.game - 1]?.winner && !conflicts(s, kept)) locked.add(kept.champion);
-          const c = counts(s, locked).map((t) =>
+            if (kept.game < n && !s.games[kept.game - 1]?.winner && !conflicts(s, kept))
+              locked.add(kept.champion);
+          const totals = counts(s, locked).map((t) =>
             t.some((n) => n === null) ? "?" : t.reduce<number>((a, v) => a + (v ?? 0), 0),
           );
-          const closed = Boolean(game?.winner);
+          const closed = Boolean(game?.winner),
+            active = n === g.number && !ended;
           return (
-            <article class={n === g.number && !ended ? "now" : ""}>
-              <div class="eyebrow">
-                {closed
-                  ? s.teams[seatWinner(game)].name + " won"
-                  : n === g.number
-                    ? "Up next"
-                    : n > Math.ceil(s.best / 2)
-                      ? "If needed"
-                      : "Planned"}
+            <article
+              key={n}
+              className={cn(
+                "min-w-0 rounded-xl border bg-card p-3 xl:p-4",
+                active && "border-primary/50 bg-linear-to-b from-primary/8 to-card shadow-lg",
+              )}
+            >
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+                <h3 className="text-lg font-semibold tracking-tight">Game {n}</h3>
+                <span
+                  className={cn(
+                    "text-xs text-muted-foreground",
+                    active && "text-primary",
+                    closed && "text-success",
+                  )}
+                >
+                  {closed
+                    ? s.teams[seatWinner(game)].name + " won"
+                    : active
+                      ? "Up next"
+                      : n > Math.ceil(s.best / 2)
+                        ? "If needed"
+                        : "Planned"}
+                </span>
               </div>
-              <h3>Game {n}</h3>
-              {ROLES.map((role) => {
-                const picked = game?.actions.find((a) => a.side === sideOf(game, 0) && a.role === role);
-                const k = closed ? undefined : s.keeps.find((k) => k.game === n && k.role === role);
-                const name = picked?.champion ?? k?.champion;
-                const conflict = k && conflicts(s, k);
-                return (
-                  <button
-                    class={conflict ? "collision" : ""}
-                    data-slot={n + "-" + role}
-                    disabled={closed || (!!picked && !k)}
-                    onClick={() => {
-                      choose({ game: n, role });
-                      warn("");
-                    }}
-                  >
-                    <Lane icon role={role} />
-                    {name ? (
-                      <>
-                        <Face name={name} size={26} />
-                        <b>{name}</b>
-                        {conflict ? <span>Used</span> : !picked && <LockKeyhole />}
-                      </>
-                    ) : (
-                      <>
-                        <span>{ROLE_LABEL[role]}</span>
-                        <Plus />
-                      </>
-                    )}
-                  </button>
-                );
-              })}
-              <small>
-                Left · You {c[0]} / Them {c[1]}
-              </small>
+              <div className="space-y-1.5">
+                {ROLES.map((role) => {
+                  const picked = game?.actions.find((a) => a.side === sideOf(game, 0) && a.role === role);
+                  const k = closed ? undefined : s.keeps.find((k) => k.game === n && k.role === role);
+                  const name = picked?.champion ?? k?.champion;
+                  const conflict = k && conflicts(s, k);
+                  return (
+                    <button
+                      key={role}
+                      data-slot={n + "-" + role}
+                      disabled={closed || (!!picked && !k)}
+                      aria-label={[ROLE_LABEL[role], "Game " + n, name ?? "Add champion"].join(", ")}
+                      onClick={() => {
+                        choose({ game: n, role });
+                        warn("");
+                      }}
+                      className={cn(
+                        "flex min-h-11 w-full items-center gap-2 rounded-lg border border-dashed bg-background/30 px-2.5 py-1 text-left text-[13px] text-muted-foreground transition enabled:hover:border-primary/60 enabled:hover:bg-primary/10 enabled:hover:text-white",
+                        name && "border-solid bg-white/5 text-white",
+                        conflict && "border-rival/40 text-rival",
+                      )}
+                    >
+                      <span className="flex text-muted-foreground">
+                        <Lane role={role} icon />
+                      </span>
+                      {name ? (
+                        <motion.span
+                          key={name}
+                          initial={{ opacity: 0, y: 3 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="flex min-w-0 flex-1 items-center gap-2"
+                        >
+                          <Face name={name} size={26} />
+                          <b>{name}</b>
+                          {conflict ? (
+                            <span className="ml-auto">Used</span>
+                          ) : (
+                            !picked && <LockKeyhole className="ml-auto size-3.5 shrink-0 text-primary" />
+                          )}
+                        </motion.span>
+                      ) : (
+                        <>
+                          {ROLE_LABEL[role]}
+                          <Plus className="ml-auto size-4" />
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="my-3 flex justify-between text-xs tabular-nums">
+                <span className="text-ally">You {totals[0]}</span>
+                <span className="text-rival">Them {totals[1]}</span>
+              </div>
               <textarea
                 rows={2}
                 placeholder="Game notes"
                 aria-label={"Notes for Game " + n}
                 maxLength={160}
                 value={s.notes[i]}
-                onInput={(e) => {
+                className="block min-h-16 w-full resize-y rounded-lg border bg-background/40 p-2 text-[13px] placeholder:text-muted-foreground/80"
+                onChange={(e) => {
                   const note = e.currentTarget.value;
                   edit((next) => {
                     next.notes[i] = note;
@@ -127,12 +205,19 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
                 }}
               />
               {closed && (
-                <button
+                <Button
+                  variant="outline"
+                  className="mt-2 w-full"
+                  size="sm"
                   data-reopen={n}
-                  onClick={() => {
+                  onClick={async () => {
                     if (
                       (i === s.games.length - 1 && !game.picksOnly) ||
-                      confirm("Reopening clears later games and any picks-only entry for this game. Continue?")
+                      (await decide(
+                        "Reopen Game " + n + "?",
+                        "Reopening clears later games and any picks-only entry for this game.",
+                        "Reopen",
+                      ))
                     ) {
                       edit((t) => reopen(t, i));
                       draft();
@@ -141,47 +226,38 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
                 >
                   <RotateCcw />
                   Reopen
-                </button>
+                </Button>
               )}
             </article>
           );
         })}
       </div>
-      {s.keeps.map((k) => {
-        if (s.games[k.game - 1]?.winner) return null;
-        const conflict = conflicts(s, k);
-        return conflict ? (
-          <div class="warning between wrapRow" role="alert">
-            {conflict.team} {conflict.kind === "pick" ? "picked" : "banned"} {k.champion} in Game {conflict.game}.
-            You planned it for Game {k.game}.
-            <button
-              onClick={() =>
-                edit((t) => {
-                  t.keeps = t.keeps.filter((v) => v.champion !== k.champion);
-                })
-              }
-            >
-              Remove from plan
-            </button>
-          </div>
-        ) : null;
-      })}
+      <p className="text-[13px] text-muted-foreground">
+        Totals count regulars left across all five roles going into each game. Earlier keeps count as picks
+        until you finish that game.
+      </p>
       {slot && (
-        <Modal title={ROLE_LABEL[slot.role] + " · Game " + slot.game} close={() => choose(null)}>
+        <Modal
+          title={"Keep for Game " + slot.game + " / " + ROLE_LABEL[slot.role]}
+          close={() => choose(null)}
+        >
           {keeps.map((k) => (
-            <button
+            <Button
+              key={k.champion}
+              variant="outline"
               onClick={() => {
-                edit((t) => {
-                  t.keeps = t.keeps.filter((v) => v.champion !== k.champion);
-                });
+                removeKeep(k.champion);
                 choose(null);
               }}
             >
               Remove {k.champion}
-            </button>
+            </Button>
           ))}
-          <p>Keep for Game {slot.game}</p>
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p role="alert" className="text-rival">
+              {error}
+            </p>
+          )}
           <ChampionPicker
             recommended={regulars(s.teams[0].players[ROLES.indexOf(slot.role)])}
             select={(champion) => {
@@ -196,7 +272,7 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
         </Modal>
       )}
       {settings && (
-        <Modal title={"Game " + g.number} close={() => set(false)}>
+        <Modal title={"Side & pick order / Game " + g.number} close={() => set(false)}>
           <Assignment
             teams={s.teams}
             game={g}
@@ -206,167 +282,54 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
               })
             }
           />
-          <button class="primary" onClick={() => set(false)}>
-            Done
-          </button>
+          <Button onClick={() => set(false)}>Done</Button>
         </Modal>
       )}
+      {prompt}
     </div>
   );
 }
-function seatWinner(g: Game) {
+
+export function seatWinner(g: Game) {
   return Number(g.winner === "blue" ? g.blueTeam : g.redTeam);
 }
-const fmt = (n: number | null) => n ?? "?";
-export function Totals({ s, g = current(s), includeBans = true }: { s: Series; g?: Game; includeBans?: boolean }) {
+export function Totals({
+  s,
+  g = current(s),
+  includeBans = true,
+}: {
+  s: Series;
+  g?: Game;
+  includeBans?: boolean;
+}) {
   const total = counts(s, excludedFor(s, g, includeBans));
   return (
-    <table class="totals">
-      <thead>
-        <tr>
-          <th>Regulars left</th>
-          {ROLES.map((r) => (
-            <th>{ROLE_LABEL[r]}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {total.map((row, t) => (
+    <div className="@container">
+      <table className="w-full table-fixed text-center text-xs tabular-nums sm:text-[13px] [&_th]:font-medium [&_td]:py-1">
+        <thead className="text-muted-foreground">
           <tr>
-            <th>{s.teams[t].name}</th>
-            {row.map((n) => (
-              <td class={n === 0 ? "zero" : ""}>{fmt(n)}</td>
+            <th className="w-[28%] text-left">Regulars left</th>
+            {ROLES.map((r) => (
+              <th key={r} aria-label={ROLE_LABEL[r]}>
+                <span className="@[340px]:hidden">{r}</span>
+                <span className="hidden @[340px]:inline">{ROLE_LABEL[r]}</span>
+              </th>
             ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-function BriefPools({ s }: { s: Series }) {
-  const pools = remaining(s, excludedFor(s));
-  return (
-    <table class="briefPools">
-      <thead>
-        <tr>
-          <th>Regulars left</th>
-          {s.teams.map((t) => (
-            <th scope="col">{t.name}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {ROLES.map((role, r) => (
-          <tr key={role}>
-            <th scope="row">{ROLE_LABEL[role]}</th>
-            {pools.map((team) => {
-              const names = team[r];
-              return (
-                <td>
-                  {names === null ? (
-                    "Unknown"
-                  ) : (
-                    <>
-                      <b>{names.length}</b>
-                      {names.join(", ")}
-                    </>
-                  )}
+        </thead>
+        <tbody>
+          {total.map((row, t) => (
+            <tr key={t}>
+              <th className="text-left">{s.teams[t].name}</th>
+              {row.map((n, i) => (
+                <td key={i} className={n === 0 ? "text-rival" : ""}>
+                  {n ?? "?"}
                 </td>
-              );
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-function BriefPicks({ s, game, actions }: { s: Series; game: Game; actions: Game["actions"] }) {
-  return (
-    <>
-      {s.teams.map((team, t) => {
-        const picks = picksOf(actions, sideOf(game, t));
-        return (
-          <div class="briefPicks" key={t}>
-            <b>{team.name}</b>
-            {picks.length
-              ? ROLES.map((role) => {
-                  const pick = picks.find((a) => a.role === role);
-                  return (
-                    pick && (
-                      <span key={role}>
-                        <small>{ROLE_LABEL[role]}</small> {pick.champion}
-                      </span>
-                    )
-                  );
-                })
-              : "—"}
-          </div>
-        );
-      })}
-    </>
-  );
-}
-export function Brief({ s, share }: { s: Series; share: () => void }) {
-  const g = current(s);
-  return (
-    <div class="stack">
-      <div class="between noPrint">
-        <h2>Match brief</h2>
-        <div class="row">
-          <button onClick={share}>Copy link</button>
-          <button class="primary" onClick={() => window.print()}>
-            <Printer />
-            Print / PDF
-          </button>
-        </div>
-      </div>
-      <article class={"brief" + (g.drafts.length >= 3 ? " dense" : "")}>
-        <div class="between">
-          <b>WARGRAPH</b>
-          <span>
-            Best of {s.best} · {score(s).join("–")}
-          </span>
-        </div>
-        <h2>
-          {s.teams[0].name} vs {s.teams[1].name}
-        </h2>
-        <BriefPools s={s} />
-        <h3>Series plan</h3>
-        {s.notes.map((note, i) => {
-          const game = s.games[i];
-          if (done(s) && !game) return null;
-          const kept = s.keeps
-            .filter((k) => !game?.winner && k.game === i + 1)
-            .map((k) => ROLE_LABEL[k.role] + " " + k.champion + (conflicts(s, k) ? " (used)" : ""))
-            .join(", ");
-          return (
-            <div class="briefLine">
-              <b>
-                Game {i + 1}
-                {game?.winner ? " · " + (seatWinner(game) === 0 ? "W" : "L") : ""}
-              </b>
-              <div>
-                {kept && <strong>Keep {kept}</strong>}
-                {game && game.actions.length > 0 && <BriefPicks s={s} game={game} actions={game.actions} />}
-                {note && <p>{note}</p>}
-              </div>
-            </div>
-          );
-        })}
-        {g.drafts.length > 0 && (
-          <>
-            <h3>Game {g.number} drafts</h3>
-            {g.drafts.map((d, i) => (
-              <div class="briefLine">
-                <b>Draft {String.fromCharCode(65 + i)}</b>
-                <div>
-                  <BriefPicks s={s} game={g} actions={d} />
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-      </article>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
