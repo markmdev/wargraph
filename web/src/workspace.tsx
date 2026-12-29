@@ -113,7 +113,7 @@ function Workspace({ lib }: { lib: Library }) {
   );
   const [saved, save] = useState(initial.list),
     [id, setId] = useState("");
-  const [warning, warn] = useState(initial.warning),
+  const [problem, warn] = useState(initial.warning),
     [share, link] = useState<Series | null>(null);
   const [last, deleted] = useState<Saved | null>(null);
   const [setupKey, resetSetup] = useState(0);
@@ -125,8 +125,19 @@ function Workspace({ lib }: { lib: Library }) {
   const shared = saved.find((entry) => entry.id === id)?.remote;
   const destination = shared ? rooms.find((r) => r.id === shared.space) : space;
   const [conflict, stale] = useState(false);
-  const [busy, wait] = useState(false),
-    [lost, failed] = useState(false);
+  const [busy, wait] = useState(false);
+  const [unsaved, mark] = useState<ReadonlySet<string>>(() => new Set());
+  const lost = unsaved.has(id);
+  const warning = lost ? "Your browser isn’t saving changes. Copy a link before leaving." : problem;
+  function flag(key: string, failed: boolean) {
+    mark((previous) => {
+      if (previous.has(key) === failed) return previous;
+      const next = new Set(previous);
+      if (failed) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
   const data = useMemo(() => scout(lib, s.before), [lib, s.before]);
   const setup = mode === "new";
   const inside = ["saved", "replay", "link"].includes(mode);
@@ -159,12 +170,20 @@ function Workspace({ lib }: { lib: Library }) {
     }
     scrollTo({ top: 0, behavior: "instant" });
   }
-  async function leave(where: string) {
-    if (
-      lost &&
-      !(await decide("Leave this series?", "Changes haven’t been saved. Copy a link to keep them.", "Leave"))
-    )
+  function canLeave() {
+    return (
+      !lost || decide("Leave this series?", "Changes haven’t been saved. Copy a link to keep them.", "Leave")
+    );
+  }
+  async function openSaved(entry: Saved) {
+    if (entry.id === id) {
+      nav("Plan");
       return;
+    }
+    if (await canLeave()) open(entry);
+  }
+  async function leave(where: string) {
+    if (!(await canLeave())) return;
     clean();
     show(where);
     if (where === "new") resetSetup((k) => k + 1);
@@ -173,11 +192,9 @@ function Workspace({ lib }: { lib: Library }) {
     setId("");
     status("");
     stale(false);
-    failed(false);
     scrollTo({ top: 0, behavior: "instant" });
   }
   function open(entry: Saved, next: View = "Plan") {
-    failed(false);
     clean();
     setId(entry.id);
     set(entry.series);
@@ -189,10 +206,7 @@ function Workspace({ lib }: { lib: Library }) {
     scrollTo({ top: 0, behavior: "instant" });
   }
   function persist(entry: Saved) {
-    const ok = write(entry);
-    failed(!ok);
-    if (!ok) warn("Your browser isn’t saving changes. Copy a link before leaving.");
-    else if (lost) warn("");
+    flag(entry.id, !write(entry));
     save((prev) => [entry, ...prev.filter((v) => v.id !== entry.id)]);
   }
   function create(series: Series, next: View = "Plan") {
@@ -201,11 +215,7 @@ function Workspace({ lib }: { lib: Library }) {
     persist(entry);
   }
   async function openShared(series: Series, remote: Remote) {
-    if (
-      lost &&
-      !(await decide("Leave unsaved changes?", "This version couldn’t be saved on your device.", "Leave"))
-    )
-      return;
+    if (!(await canLeave())) return;
     const existing = saved.find((v) => v.remote?.space === remote.space && v.remote.id === remote.id);
     if (existing?.remote) {
       if (existing.remote.version === remote.version) {
@@ -461,14 +471,17 @@ function Workspace({ lib }: { lib: Library }) {
                     <button
                       data-op="open"
                       className="flex min-w-0 grow items-center gap-3 text-left max-sm:w-full"
-                      onClick={() => open(entry)}
+                      onClick={() => openSaved(entry)}
                     >
                       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                         {entry.remote ? <Cloud size={18} /> : <Swords size={18} />}
                       </span>
                       <span className="flex-1">
                         <b className="block text-base">{label(entry.series)}</b>
-                        <span className="text-muted-foreground">{summary(entry.series)}</span>
+                        <span className="text-muted-foreground">
+                          {summary(entry.series)}
+                          {unsaved.has(entry.id) && <strong className="ml-2 text-orange-200">Unsaved</strong>}
+                        </span>
                       </span>
                       <ChevronRight className="size-4 text-muted-foreground" />
                     </button>
@@ -498,6 +511,7 @@ function Workspace({ lib }: { lib: Library }) {
                             return;
                           }
                           save(saved.filter((v) => v.id !== entry.id));
+                          flag(entry.id, false);
                           deleted(entry);
                         }}
                       >
@@ -741,12 +755,15 @@ function Workspace({ lib }: { lib: Library }) {
                       keywords={[label(entry.series)]}
                       onSelect={() => {
                         command(false);
-                        open(entry);
+                        void openSaved(entry);
                       }}
                     >
                       <Swords />
                       {label(entry.series)}
-                      <span className="ml-auto text-xs text-muted-foreground">{summary(entry.series)}</span>
+                      <span className="ml-auto text-xs text-muted-foreground">
+                        {summary(entry.series)}
+                        {unsaved.has(entry.id) && <strong className="ml-2 text-orange-200">Unsaved</strong>}
+                      </span>
                     </CommandItem>
                   ))}
                 </CommandGroup>

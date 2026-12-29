@@ -8,58 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test, before, after } from "node:test";
 import { chromium } from "playwright";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { LEAGUE } from "../src/league.ts";
+import { catalog, fixture, replay } from "./league-fixture.mjs";
 import { RIOT_NOTICE } from "../src/notice.ts";
 import { decode, encode } from "../src/links.ts";
 
-const names = ["North", "South", "East"];
-const roster = (name) => ["Top", "Jungle", "Mid", "Bot", "Support"].map((r) => name + r);
-const records = Array.from({ length: 6 }, (_, i) => ({
-  date: "2026-03-0" + (i + 1),
-  number: (i % 3) + 1,
-  teams: [
-    {
-      name: i >= 4 ? "East" : "North",
-      players: roster(i >= 4 ? "East" : "North"),
-      bans: ["Bard"],
-      picks: ["Gnar", "Vi", "Zoe", "Jhin", "Thresh"],
-    },
-    {
-      name: "South",
-      players: roster("South"),
-      bans: i % 3 === 2 ? ["Gragas"] : ["Karma"],
-      picks:
-        i < 2 ? ["Graves", "Elise", "Ahri", "Varus", "Leona"] : ["Jax", "Graves", "Ahri", "Varus", "Leona"],
-    },
-  ],
-}));
-const catalog = LEAGUE.champions.map((c) => c.name);
-const replay = Array.from({ length: 5 }, (_, i) => {
-  const steps = "bb rb bb rb bb rb bp rp rp bp bp rp rb bb rb bb rp bp bp rp".split(" ");
-  const roles = { b: 0, r: 0 };
-  const actions = steps.map(([seat, k], j) => ({
-    side: seat === "b" ? "blue" : "red",
-    kind: k === "p" ? "pick" : "ban",
-    champion: catalog[i * 20 + j],
-    ...(k === "p" ? { role: ["TOP", "JNG", "MID", "BOT", "SUP"][roles[seat]++] } : {}),
-  }));
-  return {
-    number: i + 1,
-    blueTeam: "0",
-    redTeam: "1",
-    firstPick: "blue",
-    selection: null,
-    choice: "side",
-    winner: i % 2 ? "red" : "blue",
-    drafts: [],
-    actions,
-  };
-});
-const fixture = {
-  tags: { North: "NTH", South: "STH", East: "EST" },
-  records,
-  featured: { replay, names: names.slice(0, 2), date: "2026-04-04", starters: names.slice(0, 2).map(roster) },
-};
 const state = mkdtempSync(join(tmpdir(), "wargraph-worker-"));
 let browser, worker, base;
 const errors = [];
@@ -963,5 +915,39 @@ test("replay shortcuts follow the recorded actions and leave no editable draft b
   assert.deepEqual((await series(p)).games[4].actions, replay[4].actions.slice(0, 2));
   await nav(p, "Series");
   assert.equal(await op(p, "open").count(), 0);
+  await p.close();
+});
+
+test("quick find protects a failed save when opening the same or another series", async () => {
+  const p = await open();
+  await p.click('[data-select-team="1"]');
+  await p.click("[data-team=East]");
+  await create(p, 3);
+  await op(p, "new").click();
+  await create(p);
+  await p.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("", "QuotaExceededError");
+    };
+  });
+  await p.locator("textarea").first().fill("Unstored rotation");
+  const pick = async (name) => {
+    await op(p, "commands").click();
+    const box = p.getByRole("dialog").getByRole("combobox");
+    await box.fill(name);
+    await box.press("Enter");
+  };
+  await pick("South");
+  await pick("East");
+  await op(p, "cancel").click();
+  assert.equal((await series(p)).notes[0], "Unstored rotation");
+  await pick("East");
+  await op(p, "confirm").click();
+  assert.equal((await series(p)).teams[1].name, "East");
+  await pick("South");
+  assert.equal((await series(p)).notes[0], "Unstored rotation");
+  await nav(p, "Series");
+  await op(p, "cancel").click();
+  assert.equal((await series(p)).notes[0], "Unstored rotation");
   await p.close();
 });
