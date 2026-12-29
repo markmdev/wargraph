@@ -58,15 +58,22 @@ export function locksBefore(games: readonly GameRecord[], number: number): Set<s
   return locked;
 }
 
-export function checkDraft(actions: readonly Action[], firstPick: Side, locked: ReadonlySet<string>, { byName }: Catalog): Verdict {
+export function checkDraft(
+  actions: readonly Action[],
+  firstPick: Side,
+  locked: ReadonlySet<string>,
+  { byName }: Catalog,
+): Verdict {
   const reasons: string[] = [];
-  if (actions.length > DRAFT_ORDER.length) reasons.push(`Draft has ${actions.length} actions; the order allows 20`);
+  if (actions.length > DRAFT_ORDER.length)
+    reasons.push(`Draft has ${actions.length} actions; the order allows 20`);
   const seen = new Set<string>();
   const roles = new Set<string>();
   actions.forEach((a, i) => {
     if (i >= DRAFT_ORDER.length) return;
     const step = stepAt(i, firstPick);
-    if (a.kind !== step.kind || a.side !== step.side) reasons.push(`Step ${i + 1} should be a ${step.side} ${step.kind}, got a ${a.side} ${a.kind}`);
+    if (a.kind !== step.kind || a.side !== step.side)
+      reasons.push(`Step ${i + 1} should be a ${step.side} ${step.kind}, got a ${a.side} ${a.kind}`);
     if (!byName.has(a.champion)) reasons.push(`Step ${i + 1}: unknown champion`);
     if (seen.has(a.champion)) reasons.push(`${a.champion} is already used in this game`);
     seen.add(a.champion);
@@ -85,7 +92,8 @@ export function checkPicks(actions: readonly Action[], locked: ReadonlySet<strin
   const reasons: string[] = [];
   for (const side of ["blue", "red"] as const) {
     const picks = picksOf(actions, side);
-    if (picks.length !== ROLES.length || new Set(picks.map((a) => a.role)).size !== ROLES.length) reasons.push(`${side} needs one pick in each role`);
+    if (picks.length !== ROLES.length || new Set(picks.map((a) => a.role)).size !== ROLES.length)
+      reasons.push(`${side} needs one pick in each role`);
   }
   const seen = new Set<string>();
   for (const { champion } of actions) {
@@ -97,14 +105,14 @@ export function checkPicks(actions: readonly Action[], locked: ReadonlySet<strin
   return { legal: reasons.length === 0, reasons };
 }
 
-export function assertDraft(actions: readonly Action[], firstPick: Side, locks: ReadonlySet<string>, catalog: Catalog) {
+export function assertDraft(
+  actions: readonly Action[],
+  firstPick: Side,
+  locks: ReadonlySet<string>,
+  catalog: Catalog,
+) {
   const verdict = checkDraft(actions, firstPick, locks, catalog);
   if (!verdict.legal) throw new Error(verdict.reasons.join(". "));
-}
-
-export function legalNow(actions: readonly Action[], locked: ReadonlySet<string>, { byName }: Catalog): (name: string) => boolean {
-  const used = new Set(actions.map((a) => a.champion));
-  return (name) => actions.length < DRAFT_ORDER.length && byName.has(name) && !locked.has(name) && !used.has(name);
 }
 
 export function winsOf(games: readonly GameRecord[]): Record<string, number> {
@@ -124,20 +132,3 @@ export function needed(bestOf: number): number {
 export function seriesOver(games: readonly GameRecord[], bestOf: number): boolean {
   return Object.values(winsOf(games)).some((w) => w >= needed(bestOf));
 }
-
-export function checkSeries(games: readonly GameRecord[], bestOf: number, catalog: Catalog): Verdict {
-  const reasons: string[] = [];
-  const played: GameRecord[] = [];
-  for (const g of [...games].sort((a, b) => a.number - b.number)) {
-    if (seriesOver(played, bestOf)) {
-      reasons.push(`Game ${g.number} is after the series was already decided`);
-      continue;
-    }
-    const locks = locksBefore(games, g.number);
-    const v = g.picksOnly ? checkPicks(g.actions, locks, catalog) : checkDraft(g.actions, g.firstPick, locks, catalog);
-    for (const r of v.reasons) reasons.push(`Game ${g.number}: ${r}`);
-    played.push(g);
-  }
-  return { legal: reasons.length === 0, reasons };
-}
-

@@ -17,3 +17,4 @@ evidence.json
 *.private.json
 .idea/workspace.xml
 .idea/shelf/
+web/public/library.json

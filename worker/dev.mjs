@@ -2,7 +2,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import worker, { CARDS_KEY } from "./index.js";
+import worker from "./index.js";
+import { CARDS_KEY } from "./schema.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.resolve(here, "../web/dist");

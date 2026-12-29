@@ -1,10 +1,9 @@
-import { esc, scorecardHtml, topbar } from "../web/src/scorecard.ts";
-import { INVALID, payload as payloadShape } from "./schema.js";
+import { style } from "./style.js";
+import { space } from "./space.js";
+export { TeamSpace } from "./space.js";
+import { esc, scorecardHtml, topbar } from "./scorecard.ts";
+import { CARD_IDS, CARDS_KEY, COOKIE, USERNAME, INVALID, payload as payloadShape } from "./schema.js";
 
-export const CARD_IDS = ["coach-fork", "opponent-pick", "first-dragon", "gold-14m", "bo5-depth", "integrity"];
-export const CARDS_KEY = "verified_cards.json";
-export const COOKIE = "wg_judge";
-export const USERNAME = "judges";
 const MIN_SECRET = 32;
 const SESSION_SECONDS = 60 * 60 * 24 * 14;
 const PROTECTED = /^\/(verified|api\/verified)(\/|$)/;
@@ -21,14 +20,26 @@ const PRIVATE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
 };
-const HTML_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const HTML_CSP =
+  "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-const toB64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+const toB64url = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+const fromB64url = (s) =>
+  Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4)), (c) =>
+    c.charCodeAt(0),
+  );
 
 const strongSecret = (env) => typeof env.JUDGE_AUTH === "string" && env.JUDGE_AUTH.length >= MIN_SECRET;
 
-const macKey = (secret) => crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+const macKey = (secret) =>
+  crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign",
+    "verify",
+  ]);
 
 async function equalsSecretly(env, label, given, expected) {
   const key = await macKey(env.JUDGE_AUTH);
@@ -67,7 +78,7 @@ async function basicOk(request, env) {
   return user && pass;
 }
 
-export async function signedIn(request, env) {
+async function signedIn(request, env) {
   if (!strongSecret(env)) return false;
   return (await basicOk(request, env)) || (await cookieOk(request, env));
 }
@@ -85,8 +96,10 @@ function privateResponse(body, status, type, extra = {}) {
   return new Response(body, { status, headers });
 }
 
-const json = (value, status = 200, extra = {}) => privateResponse(JSON.stringify(value), status, "application/json; charset=utf-8", extra);
-const redirect = (extra = {}) => privateResponse(null, 303, "text/plain; charset=utf-8", { Location: "/verified", ...extra });
+const json = (value, status = 200, extra = {}) =>
+  privateResponse(JSON.stringify(value), status, "application/json; charset=utf-8", extra);
+const redirect = (extra = {}) =>
+  privateResponse(null, 303, "text/plain; charset=utf-8", { Location: "/verified", ...extra });
 
 const HEAD = [
   '<meta charset="utf-8">',
@@ -99,8 +112,7 @@ const HEAD = [
   '<link rel="preload" as="font" type="font/woff2" href="/fonts/barlow-condensed-700.woff2" crossorigin>',
   '<link rel="stylesheet" href="/fonts/ui.css">',
   '<link rel="stylesheet" href="/fonts/mono.css">',
-  '<link rel="stylesheet" href="/scorecard.css">',
-  '<link rel="stylesheet" href="/fold.css">',
+  `<style>${style}</style>`,
 ].join("");
 
 function shell(title, description, body) {
@@ -108,29 +120,41 @@ function shell(title, description, body) {
 }
 
 function loginPage(failed) {
-  const body = `${topbar(null)}<form class="login" method="post" action="/verified/login">
+  const body = `${topbar()}<form class="login" method="post" action="/verified/login">
 <h1>Judges’ scorecard</h1>
 <p class="lede">Enter the access code from the submission to see how WARGRAPH scored on the licensed League of Legends starter pack.</p>
 <label>Access code<input name="code" type="password" autocomplete="current-password" required maxlength="256"></label>
 ${failed ? '<p class="error" role="alert">That access code doesn’t match.</p>' : ""}
 <button type="submit">Sign in</button></form>`;
-  return privateResponse(shell("Sign in · WARGRAPH judges’ scorecard", "Judges and organizers sign in here to see how WARGRAPH scored on the licensed League of Legends starter pack.", body), 401, "text/html; charset=utf-8");
+  return privateResponse(
+    shell(
+      "Sign in · WARGRAPH judges’ scorecard",
+      "Judges and organizers sign in here to see how WARGRAPH scored on the licensed League of Legends starter pack.",
+      body,
+    ),
+    401,
+    "text/html; charset=utf-8",
+  );
 }
 
 function notFoundPage(request) {
-  const body = `${topbar(null)}<main class="notfound">
+  const body = `${topbar()}<main class="notfound">
 <h1>Page not found</h1>
-<a class="cta" href="/">Back to draft desk</a></main>`;
+<a class="cta" href="/">Return home</a></main>`;
   const html = shell("Page not found · WARGRAPH", "This WARGRAPH page does not exist.", body);
   return privateResponse(request.method === "HEAD" ? null : html, 404, "text/html; charset=utf-8");
 }
 
 function unavailablePage(request) {
-  const body = `${topbar(null)}<main class="notfound">
+  const body = `${topbar()}<main class="notfound">
 <h1>Scorecard not ready</h1>
 <p class="lede">You’re signed in, but the judges’ scorecard hasn’t been published here yet. Please try again in a little while.</p>
-<a class="cta" href="/">Back to draft desk</a></main>`;
-  const html = shell("Scorecard not ready · WARGRAPH", "The WARGRAPH judges’ scorecard has not been published yet.", body);
+<a class="cta" href="/">Return home</a></main>`;
+  const html = shell(
+    "Scorecard not ready · WARGRAPH",
+    "The WARGRAPH judges’ scorecard has not been published yet.",
+    body,
+  );
   return privateResponse(request.method === "HEAD" ? null : html, 503, "text/html; charset=utf-8");
 }
 
@@ -146,13 +170,21 @@ function cardHtml(card, lead) {
 }
 
 function receiptsPage(p) {
-  const body = `${topbar(null)}<main class="rdoc">${scorecardHtml(p.scorecard)}
+  const body = `${topbar()}<main class="rdoc">${scorecardHtml(p.scorecard)}
 <section class="card" id="receipts"><h2>Release-floor receipts</h2>
 <p class="note">${esc(p.cohort)}. Fixed cards from one frozen offline run. Counts are 25-wide bands and rates 5-point bands where a cohort is shown. No per-match rows, names or model weights are stored here.</p>
 <div class="receipts">${p.cards.map((c, i) => cardHtml(c, i === 0)).join("")}</div></section>
 <form class="signout" method="post" action="/verified/logout"><span>Shown to judges and organizers for this event only. Exact late-series receipts stay on your own machine: <code>uv --directory engine run --offline wargraph local --pack &lt;path&gt;</code>.</span><button type="submit">Sign out</button></form>
 </main>`;
-  return privateResponse(shell("WARGRAPH — Judges’ scorecard", "How WARGRAPH scored on the licensed League of Legends starter pack, for judges and organizers.", body), 200, "text/html; charset=utf-8");
+  return privateResponse(
+    shell(
+      "WARGRAPH — Judges’ scorecard",
+      "How WARGRAPH scored on the licensed League of Legends starter pack, for judges and organizers.",
+      body,
+    ),
+    200,
+    "text/html; charset=utf-8",
+  );
 }
 
 function parseStored(text) {
@@ -200,26 +232,44 @@ async function handleProtected(request, env, url) {
   if (url.pathname === "/verified/logout") return logout(request, url);
   const isApi = url.pathname.startsWith("/api/");
   if (!(await signedIn(request, env))) {
-    return isApi ? json({ error: "sign_in_required" }, 401, { "WWW-Authenticate": 'Basic realm="WARGRAPH judges", charset="UTF-8"' }) : loginPage(false);
+    return isApi
+      ? json({ error: "sign_in_required" }, 401, {
+          "WWW-Authenticate": 'Basic realm="WARGRAPH judges", charset="UTF-8"',
+        })
+      : loginPage(false);
   }
-  if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method_not_allowed" }, 405, { Allow: "GET, HEAD" });
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return json({ error: "method_not_allowed" }, 405, { Allow: "GET, HEAD" });
   if (url.search) return json({ error: "not_found" }, 404);
   const match = CARD_PATH.exec(url.pathname);
-  const known = ["/verified", "/api/verified/cards", "/api/verified/scorecard"].includes(url.pathname) || (match && CARD_IDS.includes(match[1]));
+  const known =
+    ["/verified", "/api/verified/cards", "/api/verified/scorecard"].includes(url.pathname) ||
+    (match && CARD_IDS.includes(match[1]));
   if (!known) return json({ error: "not_found" }, 404);
   const p = await loadPayload(env);
-  if (!p) return url.pathname === "/verified" && wantsHtml(request) ? unavailablePage(request) : json({ error: "receipts_unavailable" }, 503);
+  if (!p)
+    return url.pathname === "/verified" && wantsHtml(request)
+      ? unavailablePage(request)
+      : json({ error: "receipts_unavailable" }, 503);
   if (url.pathname === "/verified") return receiptsPage(p);
   if (url.pathname === "/api/verified/scorecard") return json(p.scorecard);
   if (match) return json(p.cards.find((c) => c.id === match[1]));
-  return json({ schema: p.schema, provenance: p.provenance, freeze_hash: p.freeze_hash, cohort: p.cohort, cards: p.cards });
+  return json({
+    schema: p.schema,
+    provenance: p.provenance,
+    freeze_hash: p.freeze_hash,
+    cohort: p.cohort,
+    cards: p.cards,
+  });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/space") return space(request, env);
     if (PROTECTED.test(url.pathname)) return handleProtected(request, env, url);
-    if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+    if (request.method !== "GET" && request.method !== "HEAD")
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     const asset = await env.ASSETS.fetch(request);
     return asset.status === 404 ? notFoundPage(request) : asset;
   },

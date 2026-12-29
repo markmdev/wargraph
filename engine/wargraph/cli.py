@@ -4,12 +4,10 @@ import argparse
 import json
 import signal
 import sys
-import tempfile
 import webbrowser
 from pathlib import Path
 
-from .cards import CardError, scorecard, verified_payload
-from .diagnostic import run
+from .cards import CardError, verified_payload
 from .local import PortInUse, start_local
 from .synthetic import build_pack
 
@@ -34,20 +32,6 @@ def cmd_cards(args) -> int:
         return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
-    return 0
-
-
-def cmd_demo(args) -> int:
-    with tempfile.TemporaryDirectory(prefix="wargraph-demo-") as tmp:
-        pack = build_pack(Path(tmp) / "pack")
-        summary = run(pack.root, Path(tmp) / "out", "synthetic")
-    try:
-        public = scorecard(summary, "synthetic")
-    except CardError as error:
-        print(f"wargraph demo: {error}", file=sys.stderr)
-        return 1
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(public, indent=2, ensure_ascii=False) + "\n")
     return 0
 
 
@@ -98,11 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     cards.add_argument("--out", type=Path, required=True, help="Private path outside this repository")
     cards.set_defaults(run=cmd_cards)
 
-    demo = sub.add_parser("demo", help="Run the pipeline on the invented synthetic pack and write the public scorecard")
-    demo.add_argument("--out", type=Path, required=True)
-    demo.set_defaults(run=cmd_demo)
-
-    synthetic = sub.add_parser("synthetic", help="Write the invented synthetic starter pack used by tests and demos")
+    synthetic = sub.add_parser("synthetic", help="Write the invented synthetic starter pack used by offline tests")
     synthetic.add_argument("--out", type=Path, required=True)
     synthetic.set_defaults(run=cmd_synthetic)
 

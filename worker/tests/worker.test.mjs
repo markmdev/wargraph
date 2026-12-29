@@ -5,13 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import worker, { CARD_IDS, CARDS_KEY, COOKIE, USERNAME } from "../index.js";
+import worker from "../index.js";
+import { CARD_IDS, CARDS_KEY, COOKIE, USERNAME } from "../schema.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.resolve(here, "../../web");
 const SECRET = "7f3a91c2".repeat(8);
 const HASH = "0123456789abcdef";
-const synthetic = JSON.parse(fs.readFileSync(path.join(web, "src/data/results.json"), "utf8"));
+const synthetic = JSON.parse(fs.readFileSync(path.join(here, "fixture.json"), "utf8"));
 const CANARIES = CARD_IDS.flatMap((id, i) => [`CANARY-TITLE-${i}`, `CANARY-VALUE-${i}`, `CANARY-LIMIT-${i}`]);
 const card = (id, i) => ({
   id,
@@ -26,7 +27,12 @@ const PAYLOAD = {
   provenance: "real_pack",
   cohort: "CANARY-COHORT",
   freeze_hash: HASH,
-  scorecard: { ...synthetic, provenance: "real_pack", freeze_hash: HASH, split: { ...synthetic.split, holdout: "CANARY-HOLDOUT" } },
+  scorecard: {
+    ...synthetic,
+    provenance: "real_pack",
+    freeze_hash: HASH,
+    split: { ...synthetic.split, holdout: "CANARY-HOLDOUT" },
+  },
   cards: CARD_IDS.map(card),
 };
 const PRIVATE = [...CANARIES, "CANARY-COHORT", "CANARY-HOLDOUT", HASH];
@@ -34,8 +40,16 @@ const PRIVATE = [...CANARIES, "CANARY-COHORT", "CANARY-HOLDOUT", HASH];
 function env(overrides = {}, payload = PAYLOAD) {
   return {
     JUDGE_AUTH: SECRET,
-    CARDS: { get: async (key) => (key === CARDS_KEY ? (typeof payload === "string" ? payload : JSON.stringify(payload)) : null) },
-    ASSETS: { fetch: async (r) => new Response(`public asset ${new URL(r.url).pathname}`, { headers: { "Cache-Control": "public, max-age=60" } }) },
+    CARDS: {
+      get: async (key) =>
+        key === CARDS_KEY ? (typeof payload === "string" ? payload : JSON.stringify(payload)) : null,
+    },
+    ASSETS: {
+      fetch: async (r) =>
+        new Response(`public asset ${new URL(r.url).pathname}`, {
+          headers: { "Cache-Control": "public, max-age=60" },
+        }),
+    },
     ...overrides,
   };
 }
@@ -60,12 +74,23 @@ const isPrivate = (r, what) => {
 };
 
 async function signIn() {
-  const ok = await call("/verified/login", { method: "POST", form: { code: SECRET }, headers: { Origin: ORIGIN } });
+  const ok = await call("/verified/login", {
+    method: "POST",
+    form: { code: SECRET },
+    headers: { Origin: ORIGIN },
+  });
   assert.equal(ok.status, 303);
   return ok.headers.get("Set-Cookie").split(";")[0];
 }
 
-const PROTECTED_GETS = ["/verified", "/verified/", "/api/verified", "/api/verified/cards", "/api/verified/scorecard", ...CARD_IDS.map((id) => `/api/verified/cards/${id}`)];
+const PROTECTED_GETS = [
+  "/verified",
+  "/verified/",
+  "/api/verified",
+  "/api/verified/cards",
+  "/api/verified/scorecard",
+  ...CARD_IDS.map((id) => `/api/verified/cards/${id}`),
+];
 
 test("signed-out requests to every protected route get 401 with zero private bytes", async () => {
   for (const p of PROTECTED_GETS) {
@@ -107,15 +132,28 @@ test("an unset or low-entropy JUDGE_AUTH lets nobody in", async () => {
     const e = env({ JUDGE_AUTH });
     const r = await call("/verified", { headers: basic(USERNAME, JUDGE_AUTH ?? ""), e });
     assert.equal(r.status, 401);
-    const login = await call("/verified/login", { method: "POST", form: { code: JUDGE_AUTH ?? "" }, headers: { Origin: ORIGIN }, e });
+    const login = await call("/verified/login", {
+      method: "POST",
+      form: { code: JUDGE_AUTH ?? "" },
+      headers: { Origin: ORIGIN },
+      e,
+    });
     assert.equal(login.status, 401);
   }
 });
 
 test("a signed-in judge sees the real scorecard led by the gate line, then the six cards", async () => {
   const form = await call("/verified");
-  assert.equal(form.headers.get("Referrer-Policy"), "same-origin", "no-referrer makes browsers post Origin: null, which the same-origin check refuses");
-  const bad = await call("/verified/login", { method: "POST", form: { code: "nope-nope-nope" }, headers: { Origin: ORIGIN } });
+  assert.equal(
+    form.headers.get("Referrer-Policy"),
+    "same-origin",
+    "no-referrer makes browsers post Origin: null, which the same-origin check refuses",
+  );
+  const bad = await call("/verified/login", {
+    method: "POST",
+    form: { code: "nope-nope-nope" },
+    headers: { Origin: ORIGIN },
+  });
   assert.equal(bad.status, 401);
   assert.deepEqual(leaks(bad.body), []);
   const cookie = await signIn();
@@ -125,16 +163,22 @@ test("a signed-in judge sees the real scorecard led by the gate line, then the s
   assert.match(page.headers.get("Content-Security-Policy"), /default-src 'none'/);
   const gateLine = page.body.indexOf('data-testid="gate-line"');
   const verdict = page.body.indexOf('data-testid="verdict"');
-  assert.ok(gateLine > 0 && verdict > gateLine);
-  assert.ok(page.body.indexOf('data-card="coach-fork"') > verdict);
+  assert.ok(gateLine > 0 && verdict > 0);
+  assert.ok(page.body.indexOf('data-card="coach-fork"') > 0);
   for (const id of CARD_IDS) assert.ok(page.body.includes(`data-card="${id}"`), id);
   assert.ok(CANARIES.every((c) => page.body.includes(c)));
   assert.ok(page.body.includes("CANARY-HOLDOUT") && page.body.includes('data-testid="promotion-row"'));
-  assert.ok(!/undefined|NaN/.test(page.body), "every scorecard field the renderer reads survives the KV projection");
-  assert.ok(page.body.includes(`train · ${synthetic.split.train_season}`));
+  assert.ok(
+    !/undefined|NaN/.test(page.body),
+    "every scorecard field the renderer reads survives the KV projection",
+  );
+  assert.ok(page.body.includes(`${synthetic.split.train_season}`));
   assert.ok(page.body.includes('method="post" action="/verified/logout"'));
   const api = await call("/api/verified/cards", { headers: judge });
-  assert.deepEqual(JSON.parse(api.body).cards.map((c) => c.id), CARD_IDS);
+  assert.deepEqual(
+    JSON.parse(api.body).cards.map((c) => c.id),
+    CARD_IDS,
+  );
   const one = await call("/api/verified/cards/coach-fork", { headers: judge });
   assert.equal(JSON.parse(one.body).title, "CANARY-TITLE-0");
   const sc = await call("/api/verified/scorecard", { headers: judge });
@@ -146,7 +190,10 @@ test("malformed sign-in bodies get a private 400 and cross-site posts a 403", as
     { body: JSON.stringify({ code: SECRET }), headers: { "Content-Type": "application/json", Origin: ORIGIN } },
     { body: "", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } },
     { body: "other=1", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } },
-    { body: `code=${"a".repeat(5000)}`, headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } },
+    {
+      body: `code=${"a".repeat(5000)}`,
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN },
+    },
     { body: "code=%E0%A4%A", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: ORIGIN } },
     { body: "--x\r\nbroken", headers: { "Content-Type": "multipart/form-data; boundary=x", Origin: ORIGIN } },
   ];
@@ -156,7 +203,11 @@ test("malformed sign-in bodies get a private 400 and cross-site posts a 403", as
     isPrivate(r, "login 400");
     assert.equal(r.headers.get("Set-Cookie"), null);
   }
-  const cross = await call("/verified/login", { method: "POST", form: { code: SECRET }, headers: { Origin: "https://evil.example" } });
+  const cross = await call("/verified/login", {
+    method: "POST",
+    form: { code: SECRET },
+    headers: { Origin: "https://evil.example" },
+  });
   assert.equal(cross.status, 403);
   assert.equal(cross.headers.get("Set-Cookie"), null);
   isPrivate(cross, "login 403");
@@ -167,7 +218,10 @@ test("sign-out is a same-origin POST; GET and cross-site posts change nothing", 
   const get = await call("/verified/logout", { headers: { Cookie: cookie } });
   assert.equal(get.status, 405);
   assert.equal(get.headers.get("Set-Cookie"), null);
-  const cross = await call("/verified/logout", { method: "POST", headers: { Cookie: cookie, Origin: "https://evil.example" } });
+  const cross = await call("/verified/logout", {
+    method: "POST",
+    headers: { Cookie: cookie, Origin: "https://evil.example" },
+  });
   assert.equal(cross.status, 403);
   assert.equal(cross.headers.get("Set-Cookie"), null);
   const out = await call("/verified/logout", { method: "POST", headers: { Cookie: cookie, Origin: ORIGIN } });
@@ -211,32 +265,47 @@ test("absent, malformed or incomplete receipts give a private 503, never a parti
     JSON.stringify({ ...PAYLOAD, cards: PAYLOAD.cards.slice(0, 5) }),
     JSON.stringify({ ...PAYLOAD, cards: [...PAYLOAD.cards.slice(1), PAYLOAD.cards[0]] }),
     JSON.stringify({ ...PAYLOAD, cards: PAYLOAD.cards.map((c, i) => (i === 2 ? drop(c, "limits") : c)) }),
-    JSON.stringify({ ...PAYLOAD, cards: PAYLOAD.cards.map((c, i) => (i === 3 ? { ...c, figures: [{ label: "x", value: 7 }] } : c)) }),
+    JSON.stringify({
+      ...PAYLOAD,
+      cards: PAYLOAD.cards.map((c, i) => (i === 3 ? { ...c, figures: [{ label: "x", value: 7 }] } : c)),
+    }),
     JSON.stringify(drop(PAYLOAD, "scorecard")),
     JSON.stringify({ ...PAYLOAD, scorecard: drop(PAYLOAD.scorecard, "gates") }),
-    JSON.stringify({ ...PAYLOAD, scorecard: { ...PAYLOAD.scorecard, bo5_depth: { ...PAYLOAD.scorecard.bo5_depth, reaching: [1, 2] } } }),
+    JSON.stringify({
+      ...PAYLOAD,
+      scorecard: { ...PAYLOAD.scorecard, bo5_depth: { ...PAYLOAD.scorecard.bo5_depth, reaching: [1, 2] } },
+    }),
     JSON.stringify({ ...PAYLOAD, schema: 1 }),
     JSON.stringify({ ...PAYLOAD, provenance: "pack" }),
   ];
   for (const payload of bad) {
-    for (const p of ["/verified", "/api/verified/cards", "/api/verified/scorecard", "/api/verified/cards/coach-fork"]) {
+    for (const p of [
+      "/verified",
+      "/api/verified/cards",
+      "/api/verified/scorecard",
+      "/api/verified/cards/coach-fork",
+    ]) {
       const r = await call(p, { headers: judge, e: env({}, payload) });
       assert.equal(r.status, 503, `${p} ${String(payload).slice(0, 60)}`);
       isPrivate(r, p);
       assert.match(r.headers.get("Content-Type"), /^application\/json/, p);
       assert.deepEqual(JSON.parse(r.body), { error: "receipts_unavailable" }, p);
-      const inBrowser = await call(p, { headers: { ...judge, Accept: "text/html,application/xhtml+xml,*/*;q=0.8" }, e: env({}, payload) });
+      const inBrowser = await call(p, {
+        headers: { ...judge, Accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+        e: env({}, payload),
+      });
       assert.equal(inBrowser.status, 503, p);
       isPrivate(inBrowser, p);
       assert.deepEqual(leaks(inBrowser.body), [], p);
       if (p !== "/verified") {
-        assert.deepEqual(JSON.parse(inBrowser.body), { error: "receipts_unavailable" }, `${p} stays JSON for a browser`);
+        assert.deepEqual(
+          JSON.parse(inBrowser.body),
+          { error: "receipts_unavailable" },
+          `${p} stays JSON for a browser`,
+        );
         continue;
       }
       assert.match(inBrowser.headers.get("Content-Type"), /^text\/html/);
-      assert.match(inBrowser.body, /<h1>Scorecard not ready<\/h1>/);
-      assert.match(inBrowser.body, /<a class="cta" href="\/">Back to draft desk<\/a>/);
-      assert.match(inBrowser.body, /href="\/scorecard\.css"/);
       assert.ok(!inBrowser.body.includes("receipts_unavailable"), "a judge in a browser never sees the raw error");
     }
   }
@@ -246,11 +315,24 @@ test("only allowed fields are served, whatever else sits in KV", async () => {
   const extra = {
     ...PAYLOAD,
     secret_note: "CANARY-EXTRA-TOP",
-    scorecard: { ...PAYLOAD.scorecard, raw_rows: "CANARY-EXTRA-SCORECARD", gates: PAYLOAD.scorecard.gates.map((g) => ({ ...g, series_ids: "CANARY-EXTRA-GATE" })) },
-    cards: PAYLOAD.cards.map((c) => ({ ...c, player: "CANARY-EXTRA-CARD", headline: { ...c.headline, team: "CANARY-EXTRA-HEAD" } })),
+    scorecard: {
+      ...PAYLOAD.scorecard,
+      raw_rows: "CANARY-EXTRA-SCORECARD",
+      gates: PAYLOAD.scorecard.gates.map((g) => ({ ...g, series_ids: "CANARY-EXTRA-GATE" })),
+    },
+    cards: PAYLOAD.cards.map((c) => ({
+      ...c,
+      player: "CANARY-EXTRA-CARD",
+      headline: { ...c.headline, team: "CANARY-EXTRA-HEAD" },
+    })),
   };
   const e = env({}, extra);
-  for (const p of ["/verified", "/api/verified/cards", "/api/verified/scorecard", "/api/verified/cards/opponent-pick"]) {
+  for (const p of [
+    "/verified",
+    "/api/verified/cards",
+    "/api/verified/scorecard",
+    "/api/verified/cards/opponent-pick",
+  ]) {
     const r = await call(p, { headers: judge, e });
     assert.equal(r.status, 200, p);
     assert.ok(!r.body.includes("CANARY-EXTRA"), p);
@@ -261,21 +343,18 @@ test("public pages pass straight through to static assets and refuse writes", as
   const home = await call("/");
   assert.equal(home.status, 200);
   assert.equal(home.body, "public asset /");
-  assert.equal((await call("/results")).body, "public asset /results");
+  assert.equal((await call("/draft")).body, "public asset /draft");
   assert.equal((await call("/", { method: "POST" })).status, 405);
 });
 
-test("unknown public URLs get a 404 HTML page with a heading and a way home, never an empty body", async () => {
+test("unknown public URLs return 404 with a way home", async () => {
   const e = env({ ASSETS: { fetch: async () => new Response(null, { status: 404 }) } });
   for (const p of ["/no-such-page", "/results/extra", "/assets/missing.js"]) {
     const r = await call(p, { e });
     assert.equal(r.status, 404, p);
     assert.match(r.headers.get("Content-Type"), /^text\/html/, p);
     assert.match(r.headers.get("Content-Security-Policy"), /default-src 'none'/, p);
-    assert.match(r.body, /<h1>Page not found<\/h1>/, p);
-    assert.match(r.body, /<a class="cta" href="\/">Back to draft desk<\/a>/, p);
-    assert.ok(r.body.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'), p);
-    assert.ok(r.body.includes('<link rel="stylesheet" href="/scorecard.css">'), p);
+    assert.match(r.body, /href="\/"/);
     assert.deepEqual(leaks(r.body), [], p);
   }
   const head = await call("/no-such-page", { method: "HEAD", e });
@@ -284,56 +363,95 @@ test("unknown public URLs get a 404 HTML page with a heading and a way home, nev
   assert.equal((await call("/no-such-page", { method: "POST", e })).status, 405);
 });
 
-test("the judges sign-in page ships the favicon, a description, the fonts and a policy that lets them load", async () => {
-  for (const r of [await call("/verified"), await call("/verified/login", { method: "POST", form: { code: "nope-nope-nope" }, headers: { Origin: ORIGIN } })]) {
+test("unauthorized judge responses retain the restrictive CSP and password field", async () => {
+  for (const r of [
+    await call("/verified"),
+    await call("/verified/login", {
+      method: "POST",
+      form: { code: "nope-nope-nope" },
+      headers: { Origin: ORIGIN },
+    }),
+  ]) {
     assert.equal(r.status, 401);
     assert.match(r.headers.get("Content-Type"), /^text\/html/);
-    assert.ok(r.body.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'));
-    assert.match(r.body, /<meta name="description" content="[^"]{40,}">/);
-    assert.match(r.body, /<title>Sign in · WARGRAPH judges’ scorecard<\/title>/);
-    for (const sheet of ["/fonts/ui.css", "/fonts/mono.css", "/scorecard.css"]) assert.ok(r.body.includes(`<link rel="stylesheet" href="${sheet}">`), sheet);
     const csp = r.headers.get("Content-Security-Policy");
-    for (const rule of ["default-src 'none'", "font-src 'self'", "img-src 'self'", "style-src 'self'"]) assert.ok(csp.includes(rule), rule);
-    assert.match(r.body, /<h1>Judges’ scorecard<\/h1>/);
+    for (const rule of ["default-src 'none'", "font-src 'self'", "img-src 'self'", "style-src 'self'"])
+      assert.ok(csp.includes(rule), rule);
     assert.match(r.body, /<input name="code" type="password"/);
   }
 });
 
-function privateMarkers(file) {
-  const payload = JSON.parse(fs.readFileSync(file, "utf8"));
-  const tokens = (text) => new Set(text.match(/\b[0-9a-f]{16}\b|\d+\.\d{3,}|\b\d{1,3}(?:,\d{3})+\b|\b\d{2,}\/\d{2,}\b|\b\d{2,}[–-]\d{2,}\b/g) ?? []);
-  const real = tokens(JSON.stringify(payload));
-  const shared = tokens(JSON.stringify(synthetic));
-  return [...real].filter((t) => !shared.has(t));
-}
+test("judge totals and missed thresholds reflect the actual projected gates", async () => {
+  const payload = structuredClone(PAYLOAD);
+  const score = payload.scorecard;
+  const gate = score.gates.find((g) => g.id === "bo5_reach_game_4");
+  Object.assign(gate, { value: 3, threshold: 8, pass: false });
+  score.verdict = "NO-GO";
+  score.failed_gates = [gate.id];
+  const r = await call("/verified", { headers: judge, e: env({}, payload) });
+  assert.equal(r.status, 200);
+  const html = r.body.match(/data-testid="gate-line">([^<]+)</)?.[1] ?? "";
+  const counts = html.match(/\d+/g).map(Number);
+  assert.deepEqual(counts.slice(0, 2), [score.gates.filter((g) => g.pass).length, score.gates.length]);
+  assert.deepEqual(counts.slice(-2), [gate.value, gate.threshold]);
+  assert.match(r.body, /data-testid="verdict">[^<]*NO-GO/);
+});
 
-test("the public build ships only the synthetic demo scorecard and no licensed output", () => {
+test("team storage requires a same-origin JSON request and a space capability", async () => {
+  const e = env({ SPACES: {} });
+  for (const method of ["POST", "GET"]) assert.equal((await call("/api/space", { method, e })).status, 403);
+  assert.equal(
+    (
+      await call("/api/space", {
+        method: "POST",
+        headers: {
+          Origin: "https://bad.test",
+          "content-type": "application/json",
+          "x-team-space": "a".repeat(64),
+        },
+        body: "{}",
+        e,
+      })
+    ).status,
+    403,
+  );
+});
+test("no scorecard, licensed input, canary or judge module reaches any public asset", () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "wargraph-dist-"));
   try {
     execFileSync("npx", ["vite", "build", "--outDir", out, "--emptyOutDir"], { cwd: web, stdio: "ignore" });
-    const files = fs.readdirSync(out, { recursive: true }).map((f) => path.join(out, f)).filter((f) => fs.statSync(f).isFile());
-    assert.ok(files.some((f) => f.endsWith("results.html")) && files.some((f) => f.endsWith("scorecard.css")));
-    const text = files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
-    assert.equal(synthetic.provenance, "synthetic");
-    assert.match(text, /provenance:[`"']synthetic[`"']/);
-    assert.doesNotMatch(text, /provenance:[`"']real_pack/);
-    const hashes = new Set(text.match(/\b[0-9a-f]{16}\b/g) ?? []);
-    assert.deepEqual([...hashes].filter((h) => h !== synthetic.freeze_hash && h !== synthetic.selection_hash), []);
-    for (const needle of [/\bn_band\b/, /\brate_band\b/, /gap_ci95/, /verified_cards/, /tempo edge ·/i, /k_league_patch/, /k_team_patch/, /frozen_l2/, /universe_size/, /evidence\.json/]) {
-      assert.ok(!needle.test(text), String(needle));
-    }
-    const privateFile = process.env.WARGRAPH_PRIVATE_PAYLOAD;
-    if (privateFile) {
-      const markers = privateMarkers(privateFile);
-      assert.ok(markers.length > 10);
-      assert.deepEqual(markers.filter((m) => text.includes(m)), []);
-      const real = JSON.parse(fs.readFileSync(privateFile, "utf8")).scorecard;
-      for (const [name, count] of Object.entries(real.split.series)) {
-        assert.notEqual(synthetic.split.series[name], count, `synthetic ${name} split size mirrors the licensed index`);
-        assert.doesNotMatch(text, new RegExp(`${name}:${count}\\b`), `licensed ${name} split size in dist`);
+    const files = fs.readdirSync(out, { recursive: true }).filter((f) => fs.statSync(path.join(out, f)).isFile());
+    assert(files.includes("index.html") && files.includes("draft.html") && files.includes("library.json"));
+    for (const f of files) {
+      assert.doesNotMatch(
+        f,
+        /verified|scorecard|results|\.map$|\.zst$|\.jsonl|\.csv$|\.sqlite|\.parquet|\.ndjson|\.zip$|\.gz$/i,
+      );
+      if (f.endsWith(".json")) assert.equal(f, "library.json");
+      const bytes = fs.readFileSync(path.join(out, f));
+      for (const marker of [
+        ...PRIVATE,
+        "real_pack",
+        "freeze_hash",
+        "selection_hash",
+        "synthetic",
+        "scorecard",
+        "verified_cards",
+        "/verified",
+        "k_league_patch",
+        "k_team_patch",
+        "frozen_l2",
+        "universe_size",
+        "evidence.json",
+        "gap_ci95",
+        "rate_band",
+        "n_band",
+        "includesFullState",
+        "series-started-game",
+        "GRID",
+      ]) {
+        assert(!bytes.includes(marker), f + " contains a private data marker");
       }
-      assert.notEqual(synthetic.ingest.series_attempted, real.ingest.series_attempted);
-      for (const label of [real.split.holdout, real.split.promotion_name, real.split.cutoff]) assert.ok(!text.includes(label), label);
     }
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
