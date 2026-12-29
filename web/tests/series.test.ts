@@ -181,3 +181,9 @@ test("an unused keep expires after a win, while a pick remains unavailable to bo
     assert.throws(() => setKeep(saved, { game: 4, role: "MID", champion: used }));
   }
 });
+test("replaying a pick with an explicit role preserves the original assignment", () => {
+  const s = make();
+  for (let i = 0; i < 6; i++) play(s, champions[i]);
+  play(s, "Gnar", "MID");
+  assert.equal(current(s).actions[6].role, "MID");
+});

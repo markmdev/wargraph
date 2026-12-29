@@ -1,4 +1,4 @@
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, Ref } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { X, Search, Check, Copy } from "lucide-preact";
 import { LEAGUE } from "./league.ts";
@@ -116,15 +116,18 @@ export function SearchBox({
   value,
   set,
   placeholder = "Search champions",
+  inputRef,
 }: {
   value: string;
   set: (q: string) => void;
   placeholder?: string;
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   return (
     <label class="search">
       <Search />
       <input
+        ref={inputRef}
         type="search"
         value={value}
         aria-label={placeholder}
