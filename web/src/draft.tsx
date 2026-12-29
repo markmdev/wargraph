@@ -1,5 +1,5 @@
-import { useState } from "preact/hooks";
-import { ChevronRight, Play, Undo2, ArrowLeftRight, GitCompareArrows, AlertTriangle } from "lucide-preact";
+import { useState, useEffect, useRef } from "preact/hooks";
+import { ChevronRight, Play, Undo2, Redo2, ArrowLeftRight, GitCompareArrows, AlertTriangle } from "lucide-preact";
 import { ROLES, ROLE_LABEL, type Role } from "./champions.ts";
 import { LEAGUE } from "./league.ts";
 import { DRAFT_ORDER, picksOf, type Action } from "./fearless.ts";
@@ -40,7 +40,7 @@ function Losses({ losses }: { losses: Loss[] }) {
 function savedName(i: number) {
   return "Draft " + String.fromCharCode(i + 65);
 }
-function Compare({ s, edit, close }: { s: Series; edit: Edit; close: () => void }) {
+function Compare({ s, edit, close, resetRedo }: { s: Series; edit: Edit; close: () => void; resetRedo: () => void }) {
   const g = current(s);
   return (
     <Modal title="Compare drafts" close={close}>
@@ -76,6 +76,7 @@ function Compare({ s, edit, close }: { s: Series; edit: Edit; close: () => void 
                       const game = current(t);
                       [game.drafts[i - 1], game.actions] = [game.actions, game.drafts[i - 1]];
                     });
+                    resetRedo();
                     close();
                   }}
                 >
@@ -152,6 +153,7 @@ export function Draft({
   replaying,
   showResult,
   advance,
+  modalOpen = false,
 }: {
   s: Series;
   edit: Edit;
@@ -161,12 +163,23 @@ export function Draft({
   replaying: boolean;
   showResult: () => void;
   advance: (game: number, step: number) => void;
+  modalOpen?: boolean;
 }) {
   const g = current(s),
     step = turn(g);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const [redo, setRedo] = useState<Action[]>([]);
+  const [gameNumber, setGameNumber] = useState(g.number);
+  if (gameNumber !== g.number) {
+    setGameNumber(g.number);
+    setRedo([]);
+  }
   const [q, set] = useState(""),
     [selected, select] = useState(""),
     [hover, preview] = useState("");
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const [filter, show] = useState("All"),
     [sort, order] = useState("them"),
     [compare, open] = useState(() =>
@@ -208,13 +221,21 @@ export function Draft({
   );
   const record = lib.featured.replay[g.number - 1];
   const next = record?.actions[g.actions.length];
-  const focus =
-    filtered.find((c) => c.name === (selected || hover || (!q && replaying ? next?.champion : ""))) ?? filtered[0];
+  const pickActive = (
+    list: typeof filtered,
+    chosen: string,
+    hovered: string,
+    query: string,
+    isReplay: boolean,
+    nextChamp?: string,
+  ) => list.find((c) => c.name === (chosen || hovered || (!query && isReplay ? nextChamp : ""))) ?? list[0];
+  const focus = pickActive(filtered, selected, hover, q, replaying, next?.champion);
   const unavailable = q ? locked.filter((a) => hits.some((h) => h.champion.name === a.champion)) : [];
   const last = g.number === s.best;
   const keep = s.keeps.find((k) => k.champion === focus?.name && k.game > g.number && step?.kind === "pick");
   const actor = step ? who(s, g, step) : "";
   function clear() {
+    selectedRef.current = "";
     set("");
     select("");
     preview("");
@@ -222,20 +243,169 @@ export function Draft({
     alert("");
   }
   function commit() {
-    if (!focus || !step) return;
-    if (keep && !confirm) {
+    const active = pickActive(filtered, selectedRef.current, hover, q, replaying, next?.champion);
+    if (!active || !step) return;
+    if (
+      unavailable.some((a) => hits.some((h) => h.rank === 0 && h.champion.name === a.champion)) &&
+      !selectedRef.current
+    )
+      return;
+    const currentKeep = s.keeps.find(
+      (k) => k.champion === active.name && k.game > g.number && step?.kind === "pick",
+    );
+    if (currentKeep && !confirm) {
       ask(true);
       return;
     }
-    edit((copy) => play(copy, focus.name));
+    edit((copy) => play(copy, active.name));
+    setRedo([]);
     clear();
-    if (keep) alert(actor + " took " + keep.champion + ". Update Game " + keep.game + " in the plan.");
+    if (currentKeep)
+      alert(actor + " took " + currentKeep.champion + ". Update Game " + currentKeep.game + " in the plan.");
+  }
+  function undo() {
+    if (!g.actions.length) return;
+    clear();
+    if (replaying) {
+      advance(g.number, g.actions.length - 1);
+    } else {
+      const lastAction = g.actions[g.actions.length - 1];
+      if (lastAction) setRedo((stack) => [...stack, lastAction]);
+      edit((t) => current(t).actions.pop());
+    }
+  }
+  function redoAction() {
+    clear();
+    if (replaying) {
+      if (record && g.actions.length < record.actions.length) {
+        advance(g.number, g.actions.length + 1);
+      }
+    } else {
+      const nextAction = redo[redo.length - 1];
+      if (!nextAction) return;
+      setRedo((stack) => stack.slice(0, -1));
+      edit((t) => play(t, nextAction.champion, nextAction.role));
+    }
   }
   function move(game: number, n: number) {
     clear();
+    setRedo([]);
     show("All");
     advance(game, n);
   }
+  const state = {
+    s,
+    g,
+    q,
+    filtered,
+    confirm,
+    replaying,
+    record,
+    compare,
+    swap,
+    hover,
+    modalOpen,
+    undo,
+    redoAction,
+    commit,
+    clear,
+    select,
+    preview,
+    pickActive,
+  };
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const cur = stateRef.current;
+      if (e.key === "Enter" && e.repeat) {
+        e.preventDefault();
+        return;
+      }
+      if (done(cur.s) || cur.confirm || cur.compare || cur.swap || cur.modalOpen) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "textarea" || tag === "select") return;
+      const isInput = tag === "input";
+      const inputHasText = isInput && ((target as HTMLInputElement).value?.length ?? 0) > 0;
+
+      const isUndo = (e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z";
+      const isRedo =
+        ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "z") ||
+        (e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "y");
+
+      if (isUndo) {
+        if (inputHasText) return;
+        e.preventDefault();
+        cur.undo();
+        return;
+      }
+
+      if (isRedo) {
+        if (inputHasText) return;
+        e.preventDefault();
+        cur.redoAction();
+        return;
+      }
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cur.clear();
+        return;
+      }
+
+      if (e.key === "/") {
+        if (!isInput) {
+          e.preventDefault();
+          searchRef.current?.focus();
+        }
+        return;
+      }
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!cur.filtered.length) return;
+        e.preventDefault();
+        const active = cur.pickActive(
+          cur.filtered,
+          selectedRef.current,
+          cur.hover,
+          cur.q,
+          cur.replaying,
+          cur.record?.actions[cur.g.actions.length]?.champion,
+        );
+        const currentIndex = active ? cur.filtered.findIndex((c) => c.name === active.name) : -1;
+        const nextIndex =
+          e.key === "ArrowDown"
+            ? currentIndex < 0
+              ? 0
+              : Math.min(cur.filtered.length - 1, currentIndex + 1)
+            : currentIndex < 0
+              ? 0
+              : Math.max(0, currentIndex - 1);
+        const nextName = cur.filtered[nextIndex]?.name;
+        if (nextName) {
+          searchRef.current?.focus({ preventScroll: true });
+          selectedRef.current = nextName;
+          cur.select(nextName);
+          cur.preview("");
+          const el = optionRefs.current.get(nextName);
+          el?.scrollIntoView({ block: "nearest" });
+        }
+        return;
+      }
+
+      if (e.key === "Enter") {
+        if (target === searchRef.current || target === document.body) {
+          e.preventDefault();
+          cur.commit();
+        }
+        return;
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   return (
     <div class="stack">
       {replaying && !done(s) && (
@@ -298,13 +468,18 @@ export function Draft({
                     class="icon"
                     aria-label="Undo"
                     disabled={!g.actions.length}
-                    onClick={() => {
-                      clear();
-                      if (replaying) advance(g.number, g.actions.length - 1);
-                      else edit((t) => current(t).actions.pop());
-                    }}
+                    onClick={undo}
                   >
                     <Undo2 />
+                  </button>
+                  <button
+                    data-op="redo"
+                    class="icon"
+                    aria-label="Redo"
+                    disabled={replaying ? !record || g.actions.length >= record.actions.length : !redo.length}
+                    onClick={redoAction}
+                  >
+                    <Redo2 />
                   </button>
                 </>
               )}
@@ -347,6 +522,7 @@ export function Draft({
                     data-winner={i}
                     onClick={() => {
                       edit((t) => finish(t, sideOf(g, i)));
+                      setRedo([]);
                       clear();
                       plan();
                     }}
@@ -368,6 +544,7 @@ export function Draft({
               </select>
             </div>
             <SearchBox
+              inputRef={searchRef}
               value={q}
               set={(v) => {
                 set(v);
@@ -458,6 +635,10 @@ export function Draft({
               </div>
               {filtered.map((c) => (
                 <button
+                  ref={(el) => {
+                    if (el) optionRefs.current.set(c.name, el);
+                    else optionRefs.current.delete(c.name);
+                  }}
                   class="optionRow"
                   key={c.name}
                   data-option={c.name}
@@ -489,14 +670,14 @@ export function Draft({
             won’t be available for Game {keep.game}.
           </div>
           <div class="row">
-            <button data-op="override" class="primary" onClick={commit}>
+            <button autofocus data-op="override" class="primary" onClick={commit}>
               {seatOf(g, step!.side) === 1 ? "Record pick" : "Use it now"}
             </button>
             <button onClick={() => ask(false)}>Choose another</button>
           </div>
         </Modal>
       )}
-      {compare && <Compare s={s} edit={edit} close={() => open(false)} />}
+      {compare && <Compare s={s} edit={edit} close={() => open(false)} resetRedo={() => setRedo([])} />}
       {swap && (
         <Modal title={"Swap roles · " + swap.champion} close={() => target(null)}>
           {ROLES.map((role) => (
@@ -511,6 +692,7 @@ export function Draft({
                   if (previous) previous.role = swap.role;
                   original.role = role;
                 });
+                setRedo([]);
                 target(null);
               }}
             >

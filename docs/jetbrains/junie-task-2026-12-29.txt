@@ -1,0 +1,27 @@
+Add keyboard-first drafting and Redo support to the live WARGRAPH web draft desk (`web/src/draft.tsx` and `web/src/ui.tsx`), following `.junie/guidelines.md`.
+
+Goal:
+A coach entering a live 20-step Fearless draft should be able to search, step through open champions with live Fearless pick-cost preview, confirm a pick or ban, and undo/redo without taking their hands off the keyboard.
+
+Requirements:
+1. Redo button and stack:
+   - Add a Redo icon button (`Redo2` from `lucide-preact`, `data-op="redo"`, `aria-label="Redo"`) right next to Undo (`data-op="undo"`).
+   - Undoing a draft action pushes the undone action onto a per-game redo stack (preserving its champion and role); clicking Redo replays it cleanly.
+   - Making any new pick/ban, swapping roles, swapping drafts in Compare, or switching games clears the redo stack so history stays consistent.
+   - In replay mode (`replaying === true`), Undo steps back one action and Redo steps forward one action cleanly.
+2. Keyboard shortcuts on the active draft desk (disabled when a modal like Compare or Swap is open, when `done(s)` is true, or when focus is inside a `<textarea>` or `<select>`):
+   - `/` (when not already typing in an `<input>`): focus the champion search box.
+   - `ArrowDown` / `ArrowUp` (works both from the search box and on the draft page): move `selected` down/up through the currently `filtered` open champions list, updating the live Fearless cost preview (`focus`) cleanly.
+   - `Enter` (from the search box or when no other button/link has focus): commit the focused champion (`commit()`). Must preserve the kept-champion warning/confirmation guard (first Enter asks to confirm if a future keep is threatened; do NOT silently bypass it).
+   - `Escape`: dismiss the kept-champion confirmation if open, otherwise clear the search query and selection.
+   - `Cmd/Ctrl+Z`: undo the last draft action (when not editing text inside an input with non-empty text).
+   - `Cmd/Ctrl+Shift+Z` (and `Ctrl+Y`): redo the last undone draft action.
+3. Behavior-only tests (red -> green):
+   - Add a pure helper/state unit test if helpful in `web/tests/` AND add a real Chromium browser scenario in `web/scripts/verify.mjs` proving:
+     a) Keyboard `/` -> type query -> `ArrowDown` -> `Enter` locks a pick/ban and updates remaining regulars.
+     b) `Cmd/Ctrl+Z` (or Undo click) undoes it and `Redo` (`Cmd/Ctrl+Shift+Z` and button click) restores it, while entering a new action clears redo.
+     c) Keyboard `Enter` on a champion kept for a future game triggers the kept-champion confirmation instead of silently bypassing it, and `Escape` cancels cleanly.
+4. Verification:
+   - Run `npm --prefix web test`, `npm --prefix web run build`, `npm --prefix web run verify`, and `npm --prefix worker test`. Confirm every check passes and all local servers are stopped.
+   - Follow `.junie/guidelines.md`: no code comments (except at most a 2-line `// WHY:` for an external quirk), no files touched outside this repository, never read or mention licensed GRID data.
+   - Do not push or open a PR; leave clean working-tree edits ready for review.

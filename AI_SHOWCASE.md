@@ -4,8 +4,8 @@ WARGRAPH is a Fearless Draft series planner for League of Legends coaches. The o
 
 This page separates two things:
 
-1. **One JetBrains Junie session**, run on 2 December 2026, with its prompt, transcript, diff, review and tests in the repo. This is the only WARGRAPH code a JetBrains AI tool wrote.
-2. **The project's earlier history**, built by Claude Code agents before Junie was involved. It is here for context. Junie did not write any of it.
+1. **Two JetBrains Junie CLI (`26.9.7`) sessions** — one on 2 December 2026 in the offline Python sparring board, and one on 29 December 2026 in the live Preact `/draft` web planner — with their prompts, transcripts, diffs, reviews and tests in the repo. These are the only WARGRAPH code commits a JetBrains AI tool wrote.
+2. **The rest of the codebase**, built by earlier Claude Code agents and a later Codex product rebuild. It is listed here so JetBrains AI contributions stay clearly separated.
 
 ## 1. Junie adds "Carry into the next game" to the local sparring board
 
@@ -87,7 +87,40 @@ The exported brief, opened from the downloaded file after the Game 4 draft:
 
 ![Exported sparring brief](docs/jetbrains/sparring-brief.png)
 
-## 2. Project history before Junie (Claude Code agents)
+## 2. Junie adds keyboard-first live drafting and Redo to the web planner
+
+### The problem
+
+In a live Bo3 or Bo5 draft, coaches enter picks and bans at broadcast pace and frequently test a pick, undo it, and step back forward. The web planner had mouse-driven search and Undo, but no keyboard drafting loop or Redo button.
+
+### The prompt and run
+
+On 29 December 2026, Junie CLI (`26.9.7`) ran headless on a clean branch off `3356246` with anonymous statistics off:
+
+```
+junie --project <repo> --skip-update-check --share-anonymous-statistics=false \
+      --output-format=text --task "$(cat docs/jetbrains/junie-task-2026-12-29.txt)"
+```
+
+- Verbatim task: [`docs/jetbrains/junie-task-2026-12-29.txt`](docs/jetbrains/junie-task-2026-12-29.txt).
+- Terminal transcript: [`docs/jetbrains/junie-session-2026-12-29.txt`](docs/jetbrains/junie-session-2026-12-29.txt) (ANSI escapes, duplicate `--resume` replay lines and local checkout path removed).
+- When the pre-commit hook rejected two `document.querySelector` calls in `web/src/draft.tsx`, `junie --resume` replaced both with Preact `optionRefs` and a `modalOpen` prop from `workspace.tsx`.
+- Junie’s unmodified output is commit **`747c31b`** (`git show 747c31b`), passing 14 web unit tests, 15 Worker tests, 27 browser scenarios and 124 offline Python tests.
+
+### What review caught
+
+A cross-family review reproduced five keyboard edge-case bugs in Chromium against `747c31b` plus missing Redo regression assertions. All five were captured in a failing-first browser regression test on `747c31b` and fixed in the review commit on PR #7:
+
+| Gap in Junie’s commit (`747c31b`) | Why it matters | Fix |
+| --- | --- | --- |
+| Keyboard pick accepted while Team Space publish was in flight (`busy`) | The draft showed two actions after publish, then dropped the second pick on reload | Pass `modalOpen={Boolean(share || spaces || busy)}` from `workspace.tsx` |
+| Global `Enter` handler committed inside the kept-champion confirmation modal | Pressing `Enter` on `"Choose another"` or `"Close"` recorded the kept champion instead of cancelling | Return early while `confirm` is open, put `autofocus` on the confirm button, and let native `<dialog>` handle `Enter`/`Escape` |
+| Repeated `Enter` keydown events (`e.repeat`) were not ignored | Holding `Enter` bypassed the kept-champion guard and drafted multiple champions at once | Ignore repeated `Enter` keydown events |
+| Arrow navigation left focus on the last clicked button (for example `Undo`) | Clicking `Undo`, pressing `ArrowDown`, then `Enter` undid another action instead of picking the highlighted champion | Move focus to the search box on `ArrowDown`/`ArrowUp` |
+| Global `Enter` excluded `button` and `a`, not `summary` | Focusing `"Draft history"` and pressing `Enter` recorded a pick instead of opening history | Commit on `Enter` only when focus is on the search input or `document.body` |
+| Redo role preservation, role-swap reset and Compare swap reset lacked browser coverage | Removing those paths still left tests green; the added `series.test.ts` test only exercised unchanged `play()` | Replaced the no-op unit test with browser assertions covering all five bugs and all three Redo contracts |
+
+## 3. Project history outside Junie (Claude Code and Codex)
 
 ### Pivot: WARBOOK → WARGRAPH
 
@@ -116,8 +149,8 @@ Each bug got a synthetic regression fixture first. All three fail on the old par
 
 The offline experiment used a time split and a release rule set before scoring. Aggregate results are available only on the [judges’ page](https://wargraph.markmorgan-dev.workers.dev/verified) with the access code in the submission. The planner uses no GRID data or trained model.
 
-The current web planner uses public Leaguepedia match records and deterministic draft rules. Codex built the planner, its browser checks and the Team Space Worker. Junie’s carry feature belongs to the separate offline workstation.
+The current web planner uses public Leaguepedia match records and deterministic draft rules. Codex built the web planner rebuild, its browser checks and the Team Space Worker. Junie built both the offline carry feature (2 December, `3363f7b`) and the live `/draft` keyboard-first drafting and Redo feature (29 December, `747c31b`).
 
-## 3. JetBrains project
+## 4. JetBrains project
 
-[Run configurations](.idea/runConfigurations) cover the web app, engine, Worker and their tests. The original task, session, tests and review above are the evidence for JetBrains AI use.
+[Run configurations](.idea/runConfigurations) cover the web app, engine, Worker and their tests. The two tasks, transcripts, commits, tests and review records above are the evidence for JetBrains AI use.
