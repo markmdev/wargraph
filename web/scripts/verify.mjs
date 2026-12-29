@@ -1,0 +1,423 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import { test, before, after } from "node:test";
+import { chromium } from "playwright";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { LEAGUE } from "../src/league.ts";
+import { RIOT_NOTICE } from "../src/notice.ts";
+import { decode } from "../src/links.ts";
+
+const names = ["North", "South", "East"];
+const roster = (name) => ["Top", "Jungle", "Mid", "Bot", "Support"].map((r) => name + r);
+const records = Array.from({ length: 6 }, (_, i) => ({
+  date: "2026-03-0" + (i + 1),
+  number: (i % 3) + 1,
+  teams: [
+    {
+      name: i >= 4 ? "East" : "North",
+      players: roster(i >= 4 ? "East" : "North"),
+      bans: ["Bard"],
+      picks: ["Gnar", "Vi", "Zoe", "Jhin", "Thresh"],
+    },
+    {
+      name: "South",
+      players: roster("South"),
+      bans: i % 3 === 2 ? ["Gragas"] : ["Karma"],
+      picks: i < 2 ? ["Graves", "Elise", "Ahri", "Varus", "Leona"] : ["Jax", "Graves", "Ahri", "Varus", "Leona"],
+    },
+  ],
+}));
+const catalog = LEAGUE.champions.map((c) => c.name);
+const replay = Array.from({ length: 5 }, (_, i) => {
+  const steps = "bb rb bb rb bb rb bp rp rp bp bp rp rb bb rb bb rp bp bp rp".split(" ");
+  const roles = { b: 0, r: 0 };
+  const actions = steps.map(([seat, k], j) => ({
+    side: seat === "b" ? "blue" : "red",
+    kind: k === "p" ? "pick" : "ban",
+    champion: catalog[i * 20 + j],
+    ...(k === "p" ? { role: ["TOP", "JNG", "MID", "BOT", "SUP"][roles[seat]++] } : {}),
+  }));
+  return {
+    number: i + 1,
+    blueTeam: "0",
+    redTeam: "1",
+    firstPick: "blue",
+    selection: null,
+    choice: "side",
+    winner: i % 2 ? "red" : "blue",
+    drafts: [],
+    actions,
+  };
+});
+const fixture = {
+  records,
+  featured: { replay, names: names.slice(0, 2), date: "2026-04-04", starters: names.slice(0, 2).map(roster) },
+};
+const state = mkdtempSync(join(tmpdir(), "wargraph-worker-"));
+let browser, worker, base;
+const errors = [];
+async function port() {
+  const s = createServer();
+  await new Promise((resolve) => s.listen(0, "127.0.0.1", resolve));
+  const n = s.address().port;
+  s.close();
+  return n;
+}
+before(async () => {
+  const n = await port();
+  base = "http://127.0.0.1:" + n;
+  worker = spawn(
+    process.execPath,
+    [
+      "node_modules/wrangler/bin/wrangler.js",
+      "dev",
+      "--config",
+      "../wrangler.jsonc",
+      "--local",
+      "--ip",
+      "127.0.0.1",
+      "--inspector-ip",
+      "127.0.0.1",
+      "--port",
+      String(n),
+      "--inspector-port",
+      String(await port()),
+      "--persist-to",
+      state,
+      "--log-level",
+      "error",
+    ],
+    {
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      stdio: ["ignore", "ignore", "inherit"],
+      detached: true,
+    },
+  );
+  for (let i = 0; i < 150; i++) {
+    if (worker.exitCode !== null) throw Error("Worker failed to start");
+    if (
+      await fetch(base).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      break;
+    await delay(200);
+  }
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+  if (worker?.pid && worker.exitCode === null) process.kill(-worker.pid, "SIGTERM");
+  rmSync(state, { recursive: true, force: true });
+  assert.deepEqual(errors, []);
+});
+async function open(path = "/draft", phone = false, init) {
+  const p = await browser.newPage({
+    viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+    hasTouch: phone,
+  });
+  p.setDefaultTimeout(5000);
+  p.on("pageerror", (e) => errors.push(e.name));
+  await p.route("**/library.json", (r) => r.fulfill({ json: fixture }));
+  if (init) await p.addInitScript(init);
+  await p.goto(base + path);
+  await p.waitForSelector("footer");
+  return p;
+}
+const op = (p, n) => p.locator('[data-op="' + n + '"]');
+const tab = (p, n) => p.locator('[data-tab="' + n + '"]').click();
+const nav = (p, n) => p.locator('[data-nav="' + n + '"]').click();
+const copy = async (p) => {
+  await op(p, "share").click();
+  await p.locator("dialog input").waitFor();
+  const s = await p.locator("dialog input").inputValue();
+  await p.keyboard.press("Escape");
+  return new URL(s).hash;
+};
+const series = async (p) => decode(await copy(p));
+const create = async (p, n = 5) => {
+  await p.click("[data-format='" + n + "']");
+  await op(p, "create").click();
+};
+async function choose(p, champion) {
+  await p.locator("input[type=search]").fill(champion);
+  await p.locator('[data-option="' + champion + '"]').click();
+  await op(p, "commit").click();
+}
+
+test("the public Worker serves the planner, refuses anonymous verification and retires the results route", async () => {
+  assert.equal((await fetch(base + "/verified")).status, 401);
+  assert.equal((await fetch(base + "/results")).status, 404);
+  assert.equal((await fetch(base + "/draft")).status, 200);
+});
+for (const phone of [false, true])
+  test(
+    "landing to populated opponent, required notice on both routes, touch preview · " +
+      (phone ? "phone" : "desktop"),
+    async () => {
+      const p = await open("/", phone);
+      for (const route of ["/", "/draft"]) {
+        if (route === "/draft") await p.locator('a[href="/draft"]').first().click();
+        const legal = p.getByText(RIOT_NOTICE, { exact: true });
+        await legal.waitFor({ state: "visible" });
+        assert.equal(await p.locator('a[href*="verified"]').count(), 0);
+      }
+      await p.click('[data-select-team="1"]');
+      await p.click("[data-team=East]");
+      await create(p);
+      const s = await series(p);
+      assert.equal(s.teams[1].name, "East");
+      for (const t of s.teams) for (const player of t.players) assert(player.name && player.regulars.length);
+      await tab(p, "Draft");
+      const option = p.locator("[data-option=Vi]");
+      if (phone) await option.tap();
+      else await option.hover();
+      assert.equal((await series(p)).games[0].actions.length, 0);
+      await p.close();
+    },
+  );
+for (const best of [3, 5])
+  test("best of " + best + " plays every pick and ban through the final game and reopens it", async () => {
+    const p = await open();
+    await create(p, best);
+    for (let g = 0; g < best; g++) {
+      await tab(p, "Draft");
+      assert.equal(await p.locator("[data-winner]").count(), 0);
+      for (let i = 0; i < 20; i++) await op(p, "commit").click();
+      await p.locator("[data-winner='" + (g % 2) + "']").click();
+    }
+    const s = await series(p);
+    assert.equal(s.games.length, best);
+    assert.deepEqual(
+      s.games.map((g) => g.winner),
+      Array.from({ length: best }, (_, i) => (i % 2 ? "red" : "blue")),
+    );
+    const all = s.games.flatMap((g) => g.actions.filter((a) => a.kind === "pick").map((a) => a.champion));
+    assert.equal(new Set(all).size, 10 * best);
+    assert.equal(await op(p, "draft").count(), 0);
+    await p.locator("[data-reopen]").last().click();
+    await op(p, "undo").click();
+    const updated = await series(p);
+    assert.equal(updated.games.at(-1).winner, null);
+    assert.equal(updated.games.at(-1).actions.length, 19);
+    await p.close();
+  });
+test("both teams hit a kept pick, flex costs both roles, role swaps and saved comparisons persist", async () => {
+  const p = await open();
+  await create(p);
+  for (const [role, name] of [
+    ["TOP", "Gnar"],
+    ["JNG", "Graves"],
+  ]) {
+    await p.click('[data-slot="3-' + role + '"]');
+    await p.locator("dialog input").fill(name);
+    await p.click("[data-champ=" + name + "]");
+  }
+  await tab(p, "Draft");
+  const transfers = await p
+    .locator("[data-option=Graves] [data-loss]")
+    .evaluateAll((nodes) => nodes.map((el) => [el.dataset.loss, +el.dataset.before, +el.dataset.after]));
+  assert.deepEqual(transfers, [
+    ["TOP", 2, 1],
+    ["JNG", 2, 1],
+  ]);
+  for (const c of ["Anivia", "Ziggs", "Jinx", "Corki", "Kai'Sa", "Varus"]) await choose(p, c);
+  for (const [index, c] of ["Gnar", "Graves"].entries()) {
+    await choose(p, c);
+    await p.locator("dialog [role=alert]").waitFor();
+    await op(p, "override").click();
+    assert.equal((await series(p)).games[0].actions.length, 7 + index);
+  }
+  await p.click('[data-role="0-TOP"]');
+  await p.click("[data-swap=MID]");
+  await op(p, "compare").click();
+  await op(p, "save-draft").click();
+  await p.keyboard.press("Escape");
+  await op(p, "undo").click();
+  const result = await series(p);
+  assert.equal(result.games[0].actions[6].role, "MID");
+  assert.equal(result.games[0].drafts[0].length, 8);
+  assert.equal(result.games[0].actions.length, 7);
+  await p.close();
+});
+test("multiple saved series restore independently, share links cannot overwrite, delete can undo", async () => {
+  const p = await open();
+  await create(p, 3);
+  await p.locator("textarea").first().fill("first plan");
+  const hash = await copy(p);
+  await op(p, "new").click();
+  await create(p);
+  await p.locator("textarea").first().fill("second plan");
+  await p.reload();
+  await op(p, "open").last().click();
+  assert.equal((await series(p)).notes[0], "first plan");
+  await p.goto(base + "/" + hash);
+  await op(p, "save-copy").click();
+  await nav(p, "Series");
+  assert.equal(await op(p, "open").count(), 3);
+  await op(p, "delete").first().click();
+  assert.equal(await op(p, "open").count(), 2);
+  await op(p, "restore").click();
+  await op(p, "delete").first().click();
+  await p.goto(base + "/" + hash.slice(0, -2));
+  await p.waitForSelector("footer");
+  assert.equal(await op(p, "save-copy").count(), 0);
+  await nav(p, "Series");
+  await op(p, "open").first().click();
+  assert.equal((await series(p)).notes[0], "second plan");
+  await p.close();
+});
+test("old root fragments import as an independent series", async () => {
+  const p = await open(
+    "/#series=1.yours.theirs&nameA=A+%26+B&nameB=Opponent&poolA=Gnar-Vi....&poolB=..Azir..&earlier=red.blue.Gwen-Nidalee-Orianna-Jhin-Bard.Vayne-LeeSin-Zoe-Ashe-Zyra&draft=red.blue.blue-Gnar&pin=blue-Gnar&line=A&check=1psvg80",
+  );
+  await op(p, "save-draft").waitFor();
+  await p.keyboard.press("Escape");
+  const s = await series(p);
+  assert.equal(s.games[1].drafts[0][0].champion, "Gnar");
+  assert.equal(s.teams[0].name, "A & B");
+  await p.close();
+});
+for (const [failure, init] of [
+  [
+    "quota",
+    () => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("", "QuotaExceededError");
+      };
+    },
+  ],
+  [
+    "blocked",
+    () => {
+      Object.defineProperty(window, "localStorage", {
+        get() {
+          throw new DOMException("", "SecurityError");
+        },
+      });
+    },
+  ],
+])
+  test(failure + " storage gives a warning and an exportable working copy", async () => {
+    const p = await open("/draft", false, init);
+    await create(p);
+    await p.locator("textarea").first().fill("keep this");
+    await p.locator("[role=alert]").waitFor();
+    assert.equal((await series(p)).notes[0], "keep this");
+    await p.close();
+  });
+test("one-page PDF retains the final note, kept champion and data attribution", async () => {
+  const p = await open();
+  await create(p);
+  await p.locator("textarea").last().fill("End marker");
+  await p.click('[data-slot="5-SUP"]');
+  await p.click("[data-champ=Rakan]");
+  await tab(p, "Match brief");
+  const bytes = await p.pdf({ preferCSSPageSize: true });
+  const task = getDocument({ data: new Uint8Array(bytes) });
+  const pdf = await task.promise;
+  assert.equal(pdf.numPages, 1);
+  const text = (await (await pdf.getPage(1)).getTextContent()).items.map((x) => x.str).join(" ");
+  for (const v of ["Rakan", "End marker", "Leaguepedia", "CC BY-SA"]) assert(text.includes(v), v);
+  await task.destroy();
+  await p.close();
+});
+test("two browsers exchange shared plans, pool edits and a conflicting save through a local SQLite Durable Object", async () => {
+  const p = await open("/draft?space=new");
+  await p.locator("dialog input").fill("Test club");
+  await op(p, "create-space").click();
+  await op(p, "copy").waitFor();
+  const space = new URL(await p.locator("dialog input").inputValue()).hash;
+  await p.keyboard.press("Escape");
+  await create(p);
+  await p.locator("textarea").first().fill("one");
+  const publish = async (page, expected) => {
+    const observed = page.waitForResponse(
+      (r) => r.url().endsWith("/api/space") && r.request().postDataJSON().action === "save",
+    );
+    await op(page, "publish").click();
+    assert.equal((await observed).status(), expected);
+  };
+  await publish(p, 200);
+  const other = await open("/draft" + space, true);
+  await op(other, "open-team").click();
+  assert.equal((await series(other)).notes[0], "one");
+  await nav(other, "My team");
+  await other.click("[data-player='0']");
+  await other.click("[data-op=add-champ]");
+  await other.click("[data-champ=Anivia]");
+  await other.keyboard.press("Escape");
+  await tab(other, "Plan");
+  await other.locator("textarea").first().fill("two");
+  await publish(other, 200);
+  await p.locator("textarea").first().fill("private");
+  await publish(p, 409);
+  assert.equal((await series(p)).notes[0], "private");
+  await op(p, "space").click();
+  await op(p, "open-team").click();
+  const updated = await series(p);
+  assert.equal(updated.notes[0], "two");
+  assert(updated.teams[0].players[0].added.includes("Anivia"));
+  await p.close();
+  await other.close();
+});
+test("scouting shows recurring picks, bans and changes by game, and imports extra coach knowledge into a new series", async () => {
+  const p = await open();
+  await nav(p, "Opponents");
+  const counts = async (n, key, c) =>
+    (
+      await p
+        .locator('[data-game="' + n + '"] [data-stat-kind="' + key + '"][data-pool-stat="' + c + '"]')
+        .innerText()
+    )
+      .match(/\d+/g)
+      .map(Number);
+  assert.deepEqual(await counts(0, "bans", "Karma"), [4, 6]);
+  assert.deepEqual(await counts(1, "picks", "Ahri"), [2, 2]);
+  assert.deepEqual(await counts(3, "bans", "Gragas"), [2, 2]);
+  await p.click('[data-player="0"]');
+  await p.locator("dialog select").selectOption("EastTop");
+  await p.keyboard.press("Escape");
+  await op(p, "paste-pools").click();
+  await p.locator("dialog textarea").fill("Anivia, Orriana\n\n\n\nRakan");
+  await op(p, "paste").click();
+  assert((await p.locator("[role=status]").innerText()).includes("Orriana"));
+  await op(p, "back").click();
+  await create(p);
+  const { teams } = await series(p);
+  assert.equal(teams[1].players[0].name, "EastTop");
+  assert.deepEqual(teams[1].players[0].regulars, ["Gnar"]);
+  assert.deepEqual(teams[1].players[0].added, ["Anivia"]);
+  assert.deepEqual(teams[1].players[4].added, ["Rakan"]);
+  await p.close();
+});
+test("a series in progress rejects nine picks, carries ten and respects an independent first pick", async () => {
+  const p = await open();
+  await p.locator("summary").first().click();
+  await op(p, "earlier").click();
+  const rows = p.locator("main input");
+  await rows.nth(0).fill(catalog.slice(0, 5).join(", "));
+  await rows.nth(1).fill(catalog.slice(5, 9).join(", "));
+  await op(p, "create").click();
+  await p.locator("[role=alert]").waitFor();
+  await nav(p, "Opponents");
+  await op(p, "back").click();
+  assert.equal(await rows.nth(0).inputValue(), catalog.slice(0, 5).join(", "));
+  await rows.nth(1).fill(catalog.slice(5, 10).join(", "));
+  await p.locator("main select").nth(2).selectOption("red");
+  await op(p, "create").click();
+  await tab(p, "Draft");
+  assert.equal(await p.locator('[data-option="' + catalog[0] + '"]').count(), 0);
+  await op(p, "commit").click();
+  const s = await series(p);
+  assert.equal(s.games[0].actions.length, 10);
+  assert.equal(s.games[1].blueTeam, "0");
+  assert.equal(s.games[1].actions[0].side, "red");
+  await p.close();
+});

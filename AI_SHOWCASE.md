@@ -1,6 +1,6 @@
 # How AI built WARGRAPH
 
-WARGRAPH is a Fearless draft war room for League of Legends coaches. AI coding agents wrote most of the code. A human set the gates, held the data fence, reviewed every diff and made the kill calls.
+WARGRAPH is a Fearless Draft series planner for League of Legends coaches. The original offline experiment used pre-registered checks and a separate human review of Junie’s work.
 
 This page separates two things:
 
@@ -15,7 +15,7 @@ This page separates two things:
 
 ### The fence Junie worked inside
 
-- [`.junie/guidelines.md`](.junie/guidelines.md) tells Junie that licensed GRID data never enters the project or its context. It may not read outside the project or pass a real `--pack`. It works on the invented synthetic pack only, and writes no code comments.
+- [The guidelines at the Junie commit](https://github.com/markmdev/wargraph/blob/3363f7b/.junie/guidelines.md) told Junie that licensed GRID data never enters the project or its context. It may not read outside the project or pass a real `--pack`. It works on the invented synthetic pack only, and writes no code comments.
 - [`.aiignore`](.aiignore) keeps pack files, private outputs and judge payloads out of JetBrains AI context.
 - Junie ran in a fresh worktree branched from `public-clean`, with no pack on disk apart from the synthetic one the tests generate.
 - It ran headless with anonymous statistics off:
@@ -112,28 +112,12 @@ The first real run crashed before it scored anything. The agents never saw the l
 
 Each bug got a synthetic regression fixture first. All three fail on the old parser and pass on the fix. The synthetic pack now mixes these layouts in, so the end-to-end test covers them too.
 
-### Honest results, shown to the right audience
+### What ships
 
-The real backtest ran once, offline, against gates written before any code. The judge-only `/verified` scorecard leads with the gate count and any missed gate. The pre-registered verdict sits right below it. Out-of-distribution slices stay separate, even where the model got worse. The licence lets us show results from licensed data to judges and organizers, not publish them. So the public `/results` page runs the same pipeline on the invented synthetic pack and explains the method instead.
+The offline experiment used a time split and a release rule set before scoring. Aggregate results are available only on the [judges’ page](https://wargraph.markmorgan-dev.workers.dev/verified) with the access code in the submission. The planner uses no GRID data or trained model.
 
-## 3. Guardrails every agent worked under
+The current web planner uses public Leaguepedia match records and deterministic draft rules. Codex built the planner, its browser checks and the Team Space Worker. Junie’s carry feature belongs to the separate offline workstation.
 
-- Licensed match data never enters the repo or any AI context. Agents build and test on an invented synthetic pack with the same schema. The real run happens offline. It prints only an allowlisted aggregate summary, which is scanned for canaries: IDs, names, timestamps and their hashes.
-- The public site never holds real match data, players or model parameters. The synthetic example is invented. The opening example and a coach's own series use Riot's public champion list with made-up or coach-entered pools and results, so they show no odds.
-- Every UI claim is checked in a real browser.
+## 3. JetBrains project
 
-## 4. JetBrains IDE setup
-
-`.idea/runConfigurations` ships 12 ready-made PyCharm and WebStorm run configurations:
-
-- Engine tests, and Engine tests (uv, offline)
-- Synthetic pack
-- Local workstation (synthetic pack)
-- Synthetic demo scorecard
-- Judge payload (private, outside repo)
-- War room dev server
-- Web tests
-- Web build
-- Hero harness 10/10
-- Worker tests
-- Worker dev (loopback)
+[Run configurations](.idea/runConfigurations) cover the web app, engine, Worker and their tests. The original task, session, tests and review above are the evidence for JetBrains AI use.

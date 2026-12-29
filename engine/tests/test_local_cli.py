@@ -1,3 +1,5 @@
+import html
+import re
 import http.client
 import os
 import subprocess
@@ -42,28 +44,35 @@ def test_index_lists_every_late_series(workstation):
     ws, _ = workstation
     status, headers, body = get(ws.url)
     assert status == 200 and headers["Cache-Control"] == "no-store"
-    assert "Held-out series that reached Game 4 or 5" in body
-    assert "Loopback only" in body
-    assert "/series/1" in body
+    for i, series in enumerate(ws.server.bench.receipts["series"], start=1):
+        assert f"/series/{i}" in body
+        assert all(html.escape(team) in body for team in series["teams"])
 
 
-def test_series_page_shows_exact_drafts_locks_and_policy_hits(workstation):
+def test_series_page_shows_draft_receipts_for_each_game(workstation):
     ws, _ = workstation
     status, headers, body = get(ws.url + "series/1")
     assert status == 200 and headers["Cache-Control"] == "no-store"
-    assert 'data-game="4"' in body
-    assert "Fearless locks before this game" in body
-    assert "None · first game" in body
-    assert "Top-5 hit" in body or "Top-5 miss" in body
-    assert "Draft model" in body and "14m earned gold" in body
+    games = ws.server.bench.receipts["series"][0]["games"]
+    for game in games:
+        assert f'data-game="{game["number"]}"' in body
+        for step in game["draft"]:
+            assert html.escape(step["champion"]) in body
+            assert all(html.escape(c) in body for c in step.get("top5", []))
+        if game["gold_14m"]:
+            assert f'{game["gold_14m"]["blue_minus_red"]:+,.0f}' in body
+        for probability in game["model"] or []:
+            assert f"{100 * probability:.1f}%" in body
 
 
 def test_fork_page_shows_exact_local_arm_counts(workstation):
     ws, _ = workstation
     status, _, body = get(ws.url + "fork")
     assert status == 200
-    assert "blue tempo edge" in body and "red tempo edge" in body
-    assert "Release floor" in body
+    numbers = re.findall(r"\b[0-9]+\b", re.sub("<[^>]+>", " ", body))
+    for arm in ws.server.bench.receipts["fork"]["arms"].values():
+        for field in ("games", "series", "opponents", "blue_first_dragon"):
+            assert str(arm[field]) in numbers
 
 
 def test_unknown_series_and_paths_are_404(workstation):
@@ -76,7 +85,7 @@ def test_unknown_series_and_paths_are_404(workstation):
 def test_a_non_loopback_host_is_refused(workstation):
     ws, _ = workstation
     status, _, body = get(ws.url, host="wargraph.example")
-    assert status == 403 and "Held-out" not in body
+    assert status == 403 and "/series/" not in body
 
 
 def test_only_the_exact_loopback_authority_is_accepted(workstation):
@@ -125,5 +134,5 @@ def test_terminating_the_cli_stops_cleanly_and_writes_nothing(synthetic_pack, tm
     finally:
         proc.terminate()
         _, err = proc.communicate(timeout=60)
-    assert proc.returncode == 0 and "Stopped" in err and "Traceback" not in err
+    assert proc.returncode == 0 and "Traceback" not in err
     assert written(tmp_path) == []

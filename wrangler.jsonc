@@ -1,4 +1,6 @@
 {
+  "durable_objects": { "bindings": [{ "name": "SPACES", "class_name": "TeamSpace" }] },
+  "migrations": [{ "tag": "team-spaces-v1", "new_sqlite_classes": ["TeamSpace"] }],
   "name": "wargraph",
   "main": "worker/index.js",
   "compatibility_date": "2026-11-01",

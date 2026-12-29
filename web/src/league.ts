@@ -178,12 +178,12 @@ Zoe|Zoe|MID
 Zyra|Zyra|SUP JNG
 `;
 
-export const LEAGUE = catalog(TABLE.trim()
-  .split("\n")
-  .map((line) => {
-    const [id, name, roles] = line.split("|");
-    const [role, ...flex] = roles.split(" ") as Role[];
-    return { id, name, role, flex };
-  }));
-
-export const portraitUrl = (id: string) => `https://ddragon.leagueoflegends.com/cdn/${DATA_DRAGON}/img/champion/${id}.png`;
+export const LEAGUE = catalog(
+  TABLE.trim()
+    .split("\n")
+    .map((line) => {
+      const [id, name, roles] = line.split("|");
+      const [role, ...flex] = roles.split(" ") as Role[];
+      return { id, name, role, flex };
+    }),
+);

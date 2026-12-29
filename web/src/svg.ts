@@ -1,4 +1,4 @@
-import { ROLE_LABEL, type Role } from "./champions.ts";
+import { type Role } from "./champions.ts";
 
 const LANES: Record<Role, string> = {
   TOP: '<path d="M2 2h20l-5 5H7v10l-5 5Z"/><path opacity=".4" d="M10 10h4v4h-4zm-2 12 3-3h8v-8l3-3v14Z"/>',
@@ -11,21 +11,3 @@ const LANES: Record<Role, string> = {
 export function glyph(role: Role, size = 15): string {
   return `<svg class="glyph" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${LANES[role]}</svg>`;
 }
-
-export function lane(role: Role): string {
-  const short = role === "JNG" ? "Jgl" : role === "SUP" ? "Sup" : ROLE_LABEL[role];
-  return `${glyph(role)}<span class="lane-long">${ROLE_LABEL[role]}</span><span class="lane-short">${short}</span>`;
-}
-
-export const MARK = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-blue" d="M6.5 6.5v19"/><path class="mark-red" d="M25.5 6.5v19"/><path class="mark-snake" d="M11.6 8.6 20.4 13.6 11.6 18.4 20.4 23.4"/></svg>`;
-
-const icon = (d: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
-
-export const ICON = {
-  chevron: icon("M7 10l5 5 5-5"),
-  close: icon("M6 6l12 12M18 6L6 18"),
-  search: icon("M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14ZM20 20l-4-4"),
-  swap: icon("M3 8h17l-4-4M21 16H4l4 4"),
-  undo: icon("M9 5L4 10l5 5M4 10h10.5a4.75 4.75 0 0 1 0 9.5H12"),
-  check: icon("M5 12.5l4.5 4.5L19 7.5"),
-};

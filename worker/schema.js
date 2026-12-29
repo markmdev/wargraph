@@ -1,3 +1,7 @@
+export const CARD_IDS = ["coach-fork", "opponent-pick", "first-dragon", "gold-14m", "bo5-depth", "integrity"];
+export const CARDS_KEY = "verified_cards.json";
+export const COOKIE = "wg_judge";
+export const USERNAME = "judges";
 export const INVALID = Symbol("invalid");
 
 const MAX_TEXT = 4000;

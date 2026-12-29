@@ -96,7 +96,6 @@ def test_carry_game3_to_game4_vault_growth_policy_exclusion_and_free_bans(ws):
     g3_picks = board_state(g3_done)["picked"]
     assert len(g3_picks) == 10
 
-    assert "Carry into Game 4" in g3_done
     form_match = re.search(r"""action=["']([^"']+/carry[^"']*)["']""", g3_done)
     assert form_match is not None
     carry_action = html.unescape(form_match.group(1))
@@ -118,7 +117,6 @@ def test_carry_game3_to_game4_vault_growth_policy_exclusion_and_free_bans(ws):
     assert g3_initial_vault.issubset(g4_state["vault"])
 
     assert len(g4_state["bans"]) == 0
-    assert "Recorded game took" not in g4_body
 
     g4_all_legal = set(attrs(g4_body, "data-take"))
     assert not (set(g3_picks) & g4_all_legal)
@@ -135,7 +133,6 @@ def test_carry_game3_to_game4_vault_growth_policy_exclusion_and_free_bans(ws):
 
     status, _, g4_done = get(ws, g4_target)
     assert status == 200
-    assert "Carry into Game 5" in g4_done
 
     g4_picks = board_state(g4_done)["picked"]
     carry5_body = urllib.parse.urlencode({"picks": ",".join(g4_picks)})
@@ -153,7 +150,7 @@ def test_carry_game3_to_game4_vault_growth_policy_exclusion_and_free_bans(ws):
     assert set(g4_picks).issubset(g5_state["vault"])
 
     _, g5_done = walk_to_completion(ws, loc5)
-    assert "Carry into Game" not in g5_done
+    assert not any("/carry" in url for url in attrs(g5_done, "action"))
 
 
 def test_carry_refuses_invalid_drafts_and_board_refuses_carried_champion(ws):
@@ -202,7 +199,6 @@ def test_carry_refuses_invalid_drafts_and_board_refuses_carried_champion(ws):
     bad_pick_status, _, bad_pick_body = get(ws, illegal_url)
     assert bad_pick_status == 409
     assert attrs(bad_pick_body, "data-refused") == [carried_champ]
-    assert "Fearless" in bad_pick_body
 
 
 def test_export_brief_attachment_headers_content_and_privacy(ws, synthetic_pack):
@@ -220,11 +216,12 @@ def test_export_brief_attachment_headers_content_and_privacy(ws, synthetic_pack)
     disp = headers.get("Content-Disposition") or headers.get("content-disposition")
     assert disp is not None
     assert "attachment" in disp
-    assert "wargraph-sparring-brief" in disp
     assert disp.endswith('.html"') or disp.endswith(".html")
 
-    assert "Synthetic pack — invented series" in body
-    assert "First Dragon" in body
+    assert ws.server.bench.label in body
+    displayed = re.findall(r"data-dragon-[^>]+>([0-9.]+%)", g3_done)
+    assert displayed
+    assert all(value in body for value in displayed)
 
     for prefix in ("/Users/", "/tmp/", "/private/", str(synthetic_pack.root)):
         assert prefix not in body
@@ -265,8 +262,7 @@ def test_the_game_5_brief_carries_nothing_past_the_series(ws):
     brief = html.unescape(re.search(r"""href=["']([^"']*/brief[^"']*)["']""", g5_done).group(1))
     status, _, body = get(ws, brief)
     assert status == 200
-    assert "Game 6" not in body
-    assert "Game 5" in body
+    assert max(map(int, re.findall(r"Game (\d+)", body))) == 5
 
 
 def test_carry_post_keeps_the_loopback_guard_and_rejects_bad_bodies(ws):

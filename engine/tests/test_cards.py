@@ -119,15 +119,17 @@ def test_gold_coverage_shows_the_real_numerator(starter_run):
 def test_depth_card_counts_the_gates_actually_missed(starter_run):
     _, _, summary = starter_run
     missed = copy.deepcopy(summary)
-    missed["gates"]["bo5_reach_game_4"].update(value=10, threshold=12, **{"pass": False})
-    missed["bo5_depth"]["holdout_series_reaching"]["game_4"] = 10
+    missed["gates"]["bo5_reach_game_4"].update(value=7, threshold=9, **{"pass": False})
+    missed["bo5_depth"]["holdout_series_reaching"]["game_4"] = 7
     missed["verdict"] = "NO-GO"
-    only = " ".join(next(c for c in verified_payload(missed, "real_pack")["cards"] if c["id"] == "bo5-depth")["limits"])
-    assert "10 held-out contiguous scored series reached Game 4 (bar: 12)" in only
-    assert "the one gate this run missed" in only and "NO-GO for late-series validation" in only
-    missed["gates"]["wall_minutes"]["pass"] = False
-    two = " ".join(next(c for c in verified_payload(missed, "real_pack")["cards"] if c["id"] == "bo5-depth")["limits"])
-    assert "one of 2 missed gates" in two and "late-series validation" not in two
+    for extra in (False, True):
+        if extra:
+            missed["gates"]["wall_minutes"]["pass"] = False
+        card = verified_payload(missed, "real_pack")["scorecard"]
+        assert card["verdict"] == "NO-GO"
+        assert set(card["failed_gates"]) == {k for k, v in missed["gates"].items() if not v["pass"]}
+        assert card["bo5_depth"]["reaching"][3] == 7
+        assert card["bo5_depth"]["bar_g4"] == 9
 
 
 def test_pick_card_names_the_offline_model_not_a_live_policy(starter_run):
@@ -187,21 +189,3 @@ def test_cards_cli_runs_end_to_end_on_a_pack_summary(tmp_path, starter_run):
     assert card["bo5_depth"]["reaching"][0] >= card["bo5_depth"]["reaching"][4]
     assert [c["id"] for c in payload["cards"]] == list(CARD_IDS)
     assert payload["freeze_hash"] == card["freeze_hash"]
-
-
-def test_committed_public_results_are_the_synthetic_demo_run(tmp_path):
-    done = subprocess.run([sys.executable, "-m", "wargraph.cli", "demo", "--out", tmp_path / "results.json"], cwd=ENGINE,
-                          capture_output=True, text=True, timeout=900)
-    assert done.returncode == 0, done.stderr
-    fresh = json.loads((tmp_path / "results.json").read_text())
-    committed = json.loads((REPO / "web" / "src" / "data" / "results.json").read_text())
-    assert fresh["provenance"] == "synthetic"
-    assert without_machine_resources(committed) == without_machine_resources(fresh)
-
-
-def without_machine_resources(card):
-    card = copy.deepcopy(card)
-    for key in ("wall_seconds", "peak_rss_gib", "disk_gib", "workers"):
-        card["ingest"].pop(key)
-    card["gates"] = [g for g in card["gates"] if g["id"] not in ("wall_minutes", "peak_rss_gib", "disk_gib")]
-    return card

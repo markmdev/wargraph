@@ -1,121 +1,152 @@
 # WARGRAPH
 
-![Game 3, tied 1–1. Picking Ezreal or Taliyah leaves the same total so far for Game 4, but changes the Mid and Bot pools.](docs/screens/draft-desk.png)
+**Plan a Fearless Draft series for your League of Legends team.** See what every pick leaves your players and what it takes from theirs, from the first ban through the deciding game.
 
-**WARGRAPH shows a League of Legends coach what a pick costs in the next game.** It is built for Cloud9's League coaching staff as they prepare a Fearless best of five, where every champion either team picks is gone for the rest of the series.
+![Cloud9 can take Gnar from FlyQuest at the cost of one of its own top-lane regulars](docs/screens/draft-cost.png)
 
-A pick can win today's lane and leave your mid player with nothing for Game 4. The desk puts both sides of that trade in one row: comfort picks in this draft, and comfort picks left for each team afterwards.
+[Website](https://wargraph.markmorgan-dev.workers.dev/) · [JetBrains case study](AI_SHOWCASE.md) · [Run this revision locally](#run-it)
 
-**[Open the live desk](https://wargraph.markmorgan-dev.workers.dev)** · [Backtest](https://wargraph.markmorgan-dev.workers.dev/results) · [How JetBrains tools built this](#how-jetbrains-tools-built-this)
+The screenshots and walkthrough below use this branch. The hosted version changes separately at release.
 
-The desk opens on an example series with real champions, one pick away from your first decision. Its pools, picks and results are made up. They are not Cloud9 data.
+## Try it in a minute
 
-Made for the Cloud9 × JetBrains Hackathon.
+1. Open `/draft?replay=5`. It’s 23 May 2026 in the LCS Spring Playoffs. Cloud9 and FlyQuest are tied 2–2. The board opens just before Cloud9’s second ban.
+2. Follow the highlighted moves. Watch FlyQuest’s top lane go from two regulars to one with the Anivia ban. Four steps later Cloud9 takes Gnar. FlyQuest has zero regulars left for Top, so it plays Akali, a champion its top laner hadn’t shown that season.
+3. Choose **New series**. Pick a team, choose best of 3 or 5, and open the plan. Both lineups are ready to edit.
+4. Keep Rakan for Game 3 in the Support slot. Open Game 1, enter six other bans, then try to pick Rakan. You’ll get a chance to change the pick before giving up that plan.
 
-## Draft your own series
+## What a coach can do
 
-![Setting up a series: two earlier games with their picks and winners, then a comfort pool for each role](docs/screens/setup.png)
+| | |
+|---|---|
+| [![Player pools](docs/screens/pools.png)](docs/screens/pools.png) | **Scout the opponent.** Inspect picks, bans, player histories and last-played dates. Swap a player or paste scrim knowledge, one row per role. |
+| [![Five games of picks and remaining options](docs/screens/plan.png)](docs/screens/plan.png) | **Plan the series.** Keep champions for later games, enter an ongoing series or reopen an earlier draft. Both teams’ picks carry forward. |
+| [![Preview a pick](docs/screens/draft-cost.png)](docs/screens/draft-cost.png) | **Compare open champions.** Sort by cost to them, cost to you or appearances. Preview on hover or tap, then confirm. |
+| [![Saved drafts alongside the current draft](docs/screens/compare.png)](docs/screens/compare.png) | **Test alternatives.** Save a draft, undo a move and compare the resulting pools. Swapping a saved draft with the current one preserves both. |
+| [![Printable match brief](docs/screens/brief.png)](docs/screens/brief.png) | **Hand off a match brief.** Print one A4 page with picks by game, remaining regulars, keeps, current draft alternatives and notes. |
+| [![Copy a series link](docs/screens/sharing.png)](docs/screens/sharing.png) | **Share a copy or work together.** Keep multiple series on one device, send a snapshot or publish to a link-accessible Team Space. Anyone holding the space link can view, update and remove shared series. |
 
-1. **Start your draft.** Name both teams, then choose your side and who picks first. If the series is under way, start at Game 2, 3, 4 or 5 and enter the earlier games' picks and winners. Those champions are locked and the score carries over.
-2. **Add comfort pools.** For each role, tap champions or paste a list such as `Ahri, Azir, Orianna`. Comfort picks are the champions in each player's pool.
-3. **Draft.** Hover a champion or press `/` and type a name to preview its cost. Arrow keys move between matches. Press Enter to commit. On a touchscreen, tap once to preview the next-game cost and again to confirm the pick. Select a filled slot on the current draft to move or swap roles without changing pick order.
-4. **Compare.** Pin a line, undo, and try another. Each row shows comfort today and what is left so far for the next game. The desk compares gains and losses only at the same draft step. **Pools by game** lists the champions by role, and **Prep dossier** prints or downloads the comparison.
-5. **Lock the game** and choose the winner. All ten picks leave both pools, bans expire, and the next draft opens. First to three wins.
+### Two coaching questions
 
-<img src="docs/screens/draft-phone.png" alt="The opening draft on a phone, with the result line in the bottom bar" width="280">
+The [Cloud9 category brief](https://cloud9.devpost.com/details/submission-specifics) asks about repetition and changes deep in a series. Choose **Opponents → FlyQuest** from a new series for the whole season.
 
-**Your series contains only what you enter.** It uses the real champion list, and it never shows odds, a First Dragon estimate or a predicted reply, because the desk has no real match data to support one. A pool you leave empty reads "Not entered", never zero.
+**What repeats?** In 70 games FlyQuest banned Jarvan IV and Varus 18 times each. Its most frequent picks were Ezreal and Rumble, 14 games apiece. The first column below counts games with each champion on FlyQuest’s own side of the draft.
 
-The **synthetic backtest example** on the Backtest page and in the matchup menu has invented teams, champions and match histories. That is where to see projected drafts, First Dragon ranges and gold curves. When a draft there has too few similar games, the desk names the reason instead of showing a number.
+**What changes in Games 3–5?** Rumble led FlyQuest’s Game 1 picks with 8 of 25, Jayce led Game 2 with 7 of 25 and Rumble returned to the top with 4 of 15 in Game 3. Pantheon joined Jarvan IV and Varus at 5 bans in 15 Game 3s. Orianna drew two bans in three Game 4s. Only two series reached Game 5. Treat that last column as film to review, too small to infer a reliable pattern.
 
-Your latest series reopens in this browser. **Copy link** shares the whole series, and whoever opens it sees a read-only copy they can choose to edit. In the matchup menu you can edit teams and pools, or swap sides and first pick before a game's first step. Select a finished game to review it, or **Reopen** the latest one.
+![FlyQuest bans and picks across all games and by game number](docs/screens/opponent.png)
 
-## How JetBrains tools built this
+### How the planner counts
 
-**JetBrains Junie wrote "Carry into the next game" for the local sparring board**: after a finished Game 3 or 4, the coach carries all ten picks into the next draft and can export a brief. It is the one feature a JetBrains AI tool wrote here, and all of it is on record:
+- **Pools follow the player.** A regular is a champion the player picked at least twice in the library window. A coach can add or remove any champion. An empty pool is unknown. A known pool can shrink to zero. Neither prevents a legal pick.
+- **Draft rules.** The 20 steps are six bans, six picks, four bans and four picks. All ten picks leave both teams’ options for the rest of the series. Bans expire after the game. Map side and first pick are independent under [First Selection](https://www.leagueoflegends.com/en-gb/news/dev/tldw-for-demacia-dev-update/). A best of 3 ends at two wins and a best of 5 at three.
+- **Cost.** For a champion in a role with three open regulars, show 3 → 2. A flex can affect multiple roles on either team. The default order sums `1 / open regulars` over affected opposing roles, then breaks ties by lower cost to your roles and champion name. The list prices a pick in later games, excluding temporary bans from the future pool. A ban preview shows this draft. In the last possible game every preview concerns this draft alone.
+- **Counts.** Tendencies count appearances in a team’s games, including games before a roster change. The draft’s Games column adds champion appearances across the selected players’ histories. Neither number is a predicted probability.
+- **Plans.** Future columns reflect earlier picks and planned keeps. Only actual picks become unavailable. A conflicting keep stays visible until the coach changes the plan.
 
-- [The prompt](docs/jetbrains/junie-task.txt) and [the full session transcript](docs/jetbrains/junie-session-2026-12-02.txt), from 2 December 2026
-- [`3363f7b`](https://github.com/markmdev/wargraph/commit/3363f7b), exactly as Junie left it: tests first, 3 failing, then 3 passing
-- [`9fbb1cc`](https://github.com/markmdev/wargraph/commit/9fbb1cc), the human review: four gaps found, each fixed
+### Worked series
 
-![The Junie session and its tests going from red to green](docs/jetbrains/junie-session-proof.png)
+The [build script](web/scripts/library.mjs) matches every team’s five player picks to the draft table by game ID. The replay uses the starters in that series and histories from dates **before 23 May**. It follows the team with first pick independently of which side won. The winner field is relative to map side.
 
-[`.junie/guidelines.md`](.junie/guidelines.md) and [`.aiignore`](.aiignore) keep licensed match data out of the assistant's context. [`.idea/runConfigurations`](.idea/runConfigurations) has 12 ready-made PyCharm and WebStorm run configurations for the engine, web app and Worker.
+| Regulars open across five roles | Game 1 | Game 2 | Game 3 | Game 4 | Game 5 |
+|---|---:|---:|---:|---:|---:|
+| Cloud9 | 39 | 33 | 28 | 22 | 14 |
+| FlyQuest | 44 | 36 | 29 | 22 | 14 |
+| FlyQuest Top | 8 | 6 | 5 | 3 | 2 |
 
-[`AI_SHOWCASE.md`](AI_SHOWCASE.md) has the full account, including which parts Claude Code agents wrote instead.
+Both teams entered Game 5 with 14 role options. Their distributions differed. FlyQuest had six in Jungle and one in Support. Cloud9 had five in Jungle and one each in Bot and Support. Cloud9’s Gnar pick cost its own Top one option out of three and took FlyQuest Top’s last regular. Cloud9 won 3–2. This observation does not establish why they won.
 
-## What runs where
+Run `node scripts/series-report.mjs` from `web` after building to [reproduce the counts, draft costs and scores](web/scripts/series-report.mjs).
 
-| Surface | Data | Access |
-| --- | --- | --- |
-| `/` Draft desk | Your own series or a made-up example on the real champion list, and a synthetic example with invented champions. Everything is computed in the browser. | Public |
-| `/results` Backtest | A self-test of the offline pipeline on 600 invented series with a planted signal, and the commands to reproduce it. | Public |
-| `/verified` | The scorecard for the licensed starter pack. | Judges, with a code |
-| `wargraph local` | Offline sparring on the synthetic pack, or on a real pack you hold on your own machine. | Your machine only |
+## Cloud9 × JetBrains
 
-The desk and the offline pipeline use separate models. No public page shows a result from real matches.
+The [event rules](https://cloud9.devpost.com/rules) weight these five criteria equally. Technological Implementation breaks the first tie.
 
-## Develop
+| Criterion | Evidence |
+|---|---|
+| Technological Implementation | JetBrains Junie’s [session and review](AI_SHOWCASE.md) cover the offline workstation. The [IDE configurations](.idea/runConfigurations) run project tasks. The web planner and Worker have separate implementations and tests. |
+| Design | Follow a coach from the [phone setup](docs/screens/draft-390.png) through a [deciding game](docs/screens/replay-390.png), comparison and one-page brief. |
+| Potential Impact | A coach has to prepare for longer series before knowing how far they’ll go. In the snapshot, 16 of 33 best-of-fives reached Game 4 and 26 of 68 best-of-threes reached Game 3. The build groups whole matches and reports both counts. |
+| Quality of the Idea | A single shared list of unavailable champions misses which team and which roles lose the most. The planner makes that trade visible before a pick and preserves later-game intentions. |
+| Presentation | The walkthrough above and annotated game sequence in the app show the end-to-end flow. The submission film is pending. |
 
-All commands run from the repository root.
+### Built with JetBrains
+
+On 2 December 2026 Junie implemented **Carry into the next game** in a 13-minute session on the local Python sparring board. Three initially failing tests passed. Review caught four gaps in replay legality, the final game, request handling and the ban-reset test. This feature belongs to the offline workstation. Junie did not build the current web planner.
+
+[Task](docs/jetbrains/junie-task.txt) · [Transcript](docs/jetbrains/junie-session-2026-12-02.txt) · [Test evidence](docs/jetbrains/junie-session-proof.png) · [Junie’s commit](https://github.com/markmdev/wargraph/commit/3363f7b) · [Review fixes](https://github.com/markmdev/wargraph/commit/9fbb1cc) · [Case study](AI_SHOWCASE.md)
+
+### How AI helped
+
+The first concept, WARBOOK, depended on round-level event data that failed the project’s initial feasibility checks. We dropped it. During WARGRAPH’s offline work, real input exposed three assumptions that generated fixtures had missed. A filter discarded full-state snapshots, a session transition overwrote the previous state, and later draft events could arrive before game start. Each failure informed a regression fixture. The [case study](AI_SHOWCASE.md) separates earlier Claude Code work, the Junie session and the later Codex rebuild.
+
+### Offline GRID experiment
+
+The separate Python research pipeline splits time by **whole series**. It trains on 2025, tunes on early 2026 and holds later series back. A conditional-logit next-pick model competes with the stronger of team-by-patch and league-by-patch frequency baselines. A three-class model estimates the first dragon by 14 minutes. Uncertainty comes from resampling whole series. Release criteria were specified before scoring the holdout.
+
+Results are restricted to the [judges’ page](https://wargraph.markmorgan-dev.workers.dev/verified). The access code is supplied separately through the submission. The public planner uses neither model, no GRID data and no output from this experiment.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  L[Leaguepedia snapshots] --> B[Build and join]
+  B --> C[Static team library]
+  C --> W[Browser workspace]
+  R[TypeScript draft rules] --> W
+  W --> S[Device storage]
+  W --> F[Snapshot in URL fragment]
+  W -->|Explicit publish| T[Worker and SQLite Durable Object]
+  J[Judge-only KV] --> V[Authenticated verified route]
+```
+
+| Boundary | Ownership |
+|---|---|
+| [Library](web/src/library.ts) | The build reads three attributed snapshots. Browsers request a static file from this origin and never query Leaguepedia. |
+| [Draft and series](web/src/series.ts) | The same legality rules validate interactive play, previous games and imported drafts. The browser computes previews and scores. |
+| [Snapshots](web/src/links.ts) | A compressed series travels in the URL fragment. Browsers omit that fragment from server requests. A checksum catches accidental damage. A link is readable by its holder and is not encrypted. Original coach-created series links still import. |
+| [Team Spaces](worker/space.js) | The separate space link contains an edit capability. The app supplies it in a same-origin request header. Each space has its own SQLite-backed Durable Object. Publish and refresh are explicit. A stale revision gets HTTP 409, leaving the local copy intact. |
+| [Judge Worker](worker/index.js) | Auth precedes reads of private KV. Responses are private and non-cacheable. The renderer belongs to the Worker. Public assets have no scorecard. |
+
+### Scope and limits
+
+The library covers 283 official games, 12 teams and 69 player labels from the 2026 LCS calendar, including promotion. New series start from each team’s latest recorded lineup. Rosters change. The data omits scrims and solo queue. Among Game 3–5 picks by players with at least 15 prior games, 111 of 547 were champions they hadn’t played earlier in the snapshot, counting by player across roles before that date. Small samples and fresh picks matter. WARGRAPH does not predict winners. No professional team has validated it.
+
+Solo series use browser storage subject to available space. Save a snapshot before clearing browser data. Team links confer edit access to everyone holding them. There are no individual accounts, live co-edit cursors or automatic merges. Early access takes no payments.
+
+## Run it
+
+Use Node.js 24 or newer, npm and, for the offline tests, uv. No game API key or licensed pack is needed.
 
 ```sh
-npm --prefix web ci
+cd web
+npm ci
+npm run build
+npm start
+```
+
+Open [the local site](http://127.0.0.1:8787/) or [Game 5](http://127.0.0.1:8787/draft?replay=5). Wrangler runs locally with simulated bindings. `npm run dev` is the frontend-only Vite loop. Use the Worker for Team Spaces.
+
+From another terminal at the repo root, after building:
+
+```sh
 npm --prefix web run setup:browsers
 npm --prefix web test
+npm --prefix worker test
 npm --prefix web run verify
+uv --directory engine run --frozen pytest -q
 ```
 
-Run `npm --prefix web run dev` to try the desk locally. `npm --prefix web run verify` builds the site and checks the desk and Backtest page in headless Chromium at 1440×900, 1280×800 and 390×844. It checks touch picks at 1180×820 as well as layout, click feedback, reduced motion and loading errors. It drafts the opening example through all 20 steps, the synthetic example through a Game 5 finish, and a coach's own series from setup with two earlier games through a locked Game 3. The board and champion pool must stay in place from step to step. Champion portraits are stubbed, and blocked on the phone run to check the lettered fallback. Use `npm --prefix web run verify -- --no-build` to check an existing `web/dist`. Set `PLAYWRIGHT_PATH` to a Playwright module entry point to use an external installation.
+[CI](.github/workflows/test.yml) runs the same suites. The local run passed 12 web unit tests, 15 Worker tests, 14 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
 
-Run `npm --prefix worker test` for the worker tests.
+## Data and licenses
 
-## Local workstation
+| Material | Terms and use |
+|---|---|
+| Code | [MIT](LICENSE) |
+| Leaguepedia contributors | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The [snapshot notice](web/data/NOTICE.md) covers the original tables, adaptations and derived library. |
+| Riot Games | Champion names, portraits and base splash art from [Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon), under [Riot’s policies](https://developer.riotgames.com/policies/general). Role suggestions are maintained here. |
+| Fonts | [Hanken Grotesk](web/public/fonts/OFL-hanken-grotesk.txt), [Barlow Condensed](web/public/fonts/OFL-barlow-condensed.txt) and [JetBrains Mono](web/public/fonts/OFL-jetbrains-mono.txt), SIL Open Font License. |
+| GRID | Hackathon terms cover the offline experiment. Licensed inputs and results are excluded from this repository and the public build. |
 
-```sh
-uv --directory engine sync
-uv --directory engine run --offline pytest -q
-uv --directory engine run --offline wargraph synthetic --out ../out/synthetic-pack
-uv --directory engine run --offline wargraph local --pack ../out/synthetic-pack
-```
-
-`/spar` opens a held-out Game 3+ draft with its Fearless vault and recorded bans fixed. The frozen conditional-logit policy ranks every pick, the Fearless referee refuses illegal ones, and a finished draft gets the First Dragon model's odds. Pages say "Synthetic pack — invented series" or "Local pack".
-
-For real teams and champions, set `PACK_ROOT` to the absolute path of your own pack (the folder holding `lol/` and `meta/`) and run the following locally.
-
-```sh
-uv --directory engine run --offline wargraph local --pack "$PACK_ROOT"
-```
-
-The server binds `127.0.0.1`, accepts only its exact loopback host and port, sends `no-store`, and keeps receipts in memory. Ctrl-C or SIGTERM stops it.
-
-## Scorecards
-
-```sh
-uv --directory engine run --offline wargraph demo --out ../web/src/data/results.json
-uv --directory engine run --offline wargraph cards --summary <gate_summary.json> --provenance real_pack --out <private dir>/verified_payload.json
-```
-
-`demo` regenerates the public synthetic scorecard. `cards` builds the judge-only payload and refuses to write anywhere inside this repository.
-
-## Deploy (Cloudflare)
-
-```sh
-npx wrangler kv namespace create CARDS
-npx wrangler kv key put verified_cards.json --path <private dir>/verified_payload.json --binding CARDS --remote
-npx wrangler secret put JUDGE_AUTH
-npm --prefix web run build
-npx wrangler deploy
-```
-
-Put the namespace id in `kv_namespaces` in `wrangler.jsonc`. Use a random 32-byte hex string for `JUDGE_AUTH` (minimum 32 characters). Judges sign in at `/verified` with that code, or use HTTP Basic auth as user `judges`. Access instructions go to judges privately.
-
-## Riot Games
-
-Champion names and portraits come from Riot's [Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon). Portraits load from Riot's CDN and are not stored in this repository, apart from the screenshots above. The lane listed for each champion is ours.
-
-WARGRAPH is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
-
-## License
-
-MIT
+WARGRAPH isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.

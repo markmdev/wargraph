@@ -1,167 +1,232 @@
-import type { Role } from "./champions.ts";
-import { assertDraft, DRAFT_ORDER, other, seriesOver, stepAt, type Action, type Side } from "./fearless.ts";
-import { TEAMS } from "./history.ts";
-import { openRoles } from "./policy.ts";
-import { activeGame, BEST_OF, catalogOf, vault, type CurrentGame, type FinishedGame, type PinnedLine, type SeriesState } from "./scenario.ts";
-import { openRoom, project, type World } from "./warroom.ts";
+import { z } from "zod";
+import { ROLES, type Role } from "./champions.ts";
+import { LEAGUE } from "./league.ts";
+import {
+  assertDraft,
+  checkPicks,
+  DRAFT_ORDER,
+  locksBefore,
+  other,
+  picksOf,
+  seriesOver,
+  stepAt,
+  winsOf,
+  type Action,
+  type Side,
+} from "./fearless.ts";
 
-export type { SeriesState, PinnedLine, CurrentGame, FinishedGame } from "./scenario.ts";
-export { seriesTeamName } from "./scenario.ts";
-
-export interface Assignment {
-  firstSide: Side;
-  firstPick: Side;
+const champion = z.string().refine((c) => LEAGUE.byName.has(c));
+const names = z
+  .array(champion)
+  .max(LEAGUE.champions.length)
+  .refine((a) => new Set(a).size === a.length);
+const side = z.enum(["red", "blue"]);
+const seat = z.union([z.literal(0), z.literal(1)]);
+const role = z.enum(ROLES);
+const label = z.string().trim().min(1).max(48);
+const player = z.object({ name: z.string().max(48), regulars: names, added: names, removed: names });
+const team = z.object({ name: label, players: z.array(player).length(5) });
+const actions = z
+  .array(z.object({ kind: z.enum(["ban", "pick"]), side, champion, role: role.optional() }))
+  .max(DRAFT_ORDER.length);
+const game = z.object({
+  number: z.int().min(1).max(5),
+  blueTeam: z.enum(["0", "1"]),
+  redTeam: z.enum(["0", "1"]),
+  firstPick: side,
+  selection: seat.nullable(),
+  choice: z.enum(["side", "order"]),
+  actions,
+  winner: side.nullable(),
+  picksOnly: z.literal(true).optional(),
+  drafts: z.array(actions).max(6),
+});
+const keep = z.object({ champion, role, game: z.int().min(1).max(5) });
+const schema = z.object({
+  title: z.string().max(60),
+  teams: z.array(team).length(2),
+  best: z.union([z.literal(3), z.literal(5)]),
+  games: z.array(game).min(1).max(5),
+  keeps: z.array(keep).max(25),
+  notes: z.array(z.string().max(160)).max(5),
+  before: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+export type Series = z.infer<typeof schema>;
+export type Team = z.infer<typeof team>;
+export type Player = z.infer<typeof player>;
+export type Game = z.infer<typeof game>;
+export type Keep = z.infer<typeof keep>;
+export type Change = (s: Series) => void;
+export type Edit = (change: Change) => void;
+export type View = "Plan" | "Draft" | "Match brief" | "Opponents" | "My team";
+export const blankPlayer = (name = ""): Player => ({ name, regulars: [], added: [], removed: [] });
+export const newGame = (number = 1, blueTeam: Game["blueTeam"] = "0", firstPick: Side = "blue"): Game => ({
+  number,
+  blueTeam,
+  redTeam: blueTeam === "0" ? "1" : "0",
+  firstPick,
+  selection: null,
+  choice: "order",
+  actions: [],
+  winner: null,
+  drafts: [],
+});
+export const newSeries = (a: Team, b: Team, best: 3 | 5): Series => ({
+  title: "",
+  teams: [a, b],
+  best,
+  games: [newGame()],
+  notes: Array(best).fill(""),
+  keeps: [],
+});
+export const current = (s: Series) => s.games[s.games.length - 1];
+export const done = (s: Series) => seriesOver(s.games, s.best);
+export function score(s: Series) {
+  const w = winsOf(s.games);
+  return [w[0] ?? 0, w[1] ?? 0];
+}
+export const seatOf = (g: Game, side: Side) => Number(side === "blue" ? g.blueTeam : g.redTeam);
+export const sideOf = (g: Game, t: number) => (Number(g.blueTeam) === t ? "blue" : "red");
+export const turn = (g: Game) =>
+  g.actions.length < DRAFT_ORDER.length && !g.winner ? stepAt(g.actions.length, g.firstPick) : null;
+export const regulars = (p: Player) =>
+  [...new Set([...p.regulars, ...p.added])].filter((c) => !p.removed.includes(c));
+export function remaining(s: Series, excluded: Set<string>) {
+  return s.teams.map((t) =>
+    t.players.map((p) => {
+      const pool = regulars(p);
+      return pool.length ? pool.filter((c) => !excluded.has(c)) : null;
+    }),
+  );
+}
+export const counts = (s: Series, excluded: Set<string>) =>
+  remaining(s, excluded).map((team) => team.map((p) => p?.length ?? null));
+export function excludedFor(s: Series, g = current(s), includeBans = true) {
+  const blocked = locksBefore(s.games, g.number);
+  for (const a of g.actions) if (includeBans || a.kind === "pick") blocked.add(a.champion);
+  return blocked;
+}
+export function available(g: Game, side: Side) {
+  const assigned = picksOf(g.actions, side).map((a) => a.role);
+  return ROLES.filter((r) => !assigned.includes(r));
+}
+export function play(s: Series, name: string, role?: Role) {
+  const g = current(s),
+    step = turn(g);
+  if (!step) throw Error("Draft finished");
+  const a: Action = { ...step, champion: name };
+  if (step.kind === "pick") {
+    const free = available(g, step.side);
+    const match = LEAGUE.byName.get(name);
+    a.role =
+      role ??
+      free.find((r) => regulars(s.teams[seatOf(g, step.side)].players[ROLES.indexOf(r)]).includes(name)) ??
+      free.find((r) => match?.role === r || match?.flex.includes(r)) ??
+      free[0];
+  }
+  const next = [...g.actions, a];
+  assertDraft(next, g.firstPick, locksBefore(s.games, g.number), LEAGUE);
+  g.actions = next;
+}
+export function finish(s: Series, winner: Side) {
+  const g = current(s);
+  if (g.winner || g.actions.length !== (g.picksOnly ? 10 : DRAFT_ORDER.length))
+    throw Error("Finish the draft first");
+  validateGame(s, g);
+  g.winner = winner;
+  if (!done(s)) {
+    const next = newGame(g.number + 1);
+    next.selection = seatOf(g, other(winner)) === 0 ? 0 : 1;
+    s.games.push(next);
+  }
+}
+export function reopen(s: Series, index: number) {
+  const g = s.games[index];
+  if (!g?.winner) throw Error("Game is still open");
+  s.games.length = index + 1;
+  g.winner = null;
+  if (g.picksOnly) {
+    delete g.picksOnly;
+    g.actions = [];
+  }
+}
+export function addEarlier(s: Series, picks: string[][], winner: number, blue = 0) {
+  const g = current(s);
+  if (g.winner || g.actions.length) throw Error("The series has already started or ended");
+  if (picks.length !== 2 || picks.some((row) => row.length !== 5))
+    throw Error("Enter five picks for each team in Game " + g.number);
+  const record = newGame(g.number, blue === 0 ? "0" : "1");
+  record.picksOnly = true;
+  record.actions = picks.flatMap((row, t) =>
+    row.map((champion, i) => ({ kind: "pick" as const, side: sideOf(record, t), champion, role: ROLES[i] })),
+  );
+  validateGame(s, record);
+  s.games[s.games.length - 1] = record;
+  finish(s, sideOf(record, winner));
+}
+export function setKeep(s: Series, value: Keep) {
+  if (value.game > s.best || value.game < current(s).number || done(s)) throw Error("Game unavailable");
+  if (excludedFor(s, current(s), value.game === current(s).number).has(value.champion))
+    throw Error(value.champion + " is unavailable");
+  const duplicate = s.keeps.find((k) => k.champion === value.champion);
+  if (duplicate) throw Error(value.champion + " is already planned for Game " + duplicate.game);
+  s.keeps = s.keeps.filter((k) => k.game !== value.game || k.role !== value.role);
+  s.keeps.push(value);
+}
+export function conflicts(s: Series, k: Keep) {
+  for (const g of s.games) {
+    if (g.number > k.game) break;
+    const a = g.actions.find((a) => a.champion === k.champion && (a.kind === "pick" || g.number === k.game));
+    if (a && (g.number < k.game || seatOf(g, a.side) === 1 || a.kind === "ban"))
+      return { team: s.teams[seatOf(g, a.side)].name, game: g.number, kind: a.kind };
+  }
+}
+function validateGame(s: Series, g: Game) {
+  const used = locksBefore(s.games, g.number);
+  if (g.blueTeam === g.redTeam) throw Error("Check sides");
+  if (g.picksOnly) {
+    const check = checkPicks(g.actions, used, LEAGUE);
+    if (g.actions.length !== 10 || g.actions.some((a) => !a.role) || !check.legal)
+      throw Error(check.reasons[0] || "Invalid picks");
+  } else assertDraft(g.actions, g.firstPick, used, LEAGUE);
+  for (const d of g.drafts) assertDraft(d, g.firstPick, used, LEAGUE);
+}
+export function parseSeries(input: unknown): Series {
+  const s = schema.parse(input);
+  if (s.notes.length !== s.best || s.teams[0].name === s.teams[1].name) throw Error("Check series");
+  s.games.forEach((g, i) => {
+    if (g.number !== i + 1 || seriesOver(s.games.slice(0, i), s.best)) throw Error("Check game order");
+    validateGame(s, g);
+    if (g.winner ? g.actions.length !== (g.picksOnly ? 10 : DRAFT_ORDER.length) : g.picksOnly || g !== current(s))
+      throw Error("Incomplete game");
+  });
+  if (done(s) !== Boolean(current(s).winner)) throw Error("Missing game");
+  const slots = new Set(s.keeps.map((k) => k.game + k.role));
+  if (
+    slots.size !== s.keeps.length ||
+    new Set(s.keeps.map((k) => k.champion)).size !== slots.size ||
+    s.keeps.some((k) => k.game > s.best)
+  )
+    throw Error("Check plan");
+  return s;
 }
 
-export type NewSeriesChoice = Assignment & Pick<SeriesState, "teamA" | "teamB" | "nameA" | "nameB">;
-
-export function startGame(teamA: string, teamB: string, number: number, { firstSide, firstPick }: Assignment): CurrentGame {
-  if (![firstSide, firstPick].every((s) => s === "red" || s === "blue")) throw new Error("Select a valid side and first pick");
-  return {
-    number,
-    blueTeam: firstSide === "blue" ? teamA : teamB,
-    redTeam: firstSide === "red" ? teamA : teamB,
-    firstPick,
-    actions: [],
-  };
+export type Loss = { role: Role; left: number };
+export function options(s: Series) {
+  const g = current(s),
+    unavailable = excludedFor(s, g);
+  const pools = remaining(s, excludedFor(s, g, g.number === s.best));
+  return LEAGUE.champions
+    .filter((c) => !unavailable.has(c.name))
+    .map((c) => {
+      const losses = pools.map((team) =>
+        team.flatMap((pool, i) => (pool?.includes(c.name) ? [{ role: ROLES[i], left: pool.length }] : [])),
+      );
+      const cost = losses.map((side) => side.reduce((n, x) => n + 1 / x.left, 0));
+      return { ...c, losses, cost };
+    })
+    .sort((a, b) => b.cost[1] - a.cost[1] || a.cost[0] - b.cost[0] || a.name.localeCompare(b.name));
 }
-
-export const teamLabelText = (name = "") => Array.from(name.trim()).slice(0, 32).join("").trimEnd() || undefined;
-
-export function createNewSeries(options: NewSeriesChoice): SeriesState {
-  const { teamA, teamB } = options;
-  for (const id of [teamA, teamB]) if (!TEAMS.some((t) => t.id === id)) throw new Error("Unknown team");
-  if (teamA === teamB) throw new Error("Choose two different teams");
-  return {
-    teamA, teamB, nameA: teamLabelText(options.nameA), nameB: teamLabelText(options.nameB),
-    finishedGames: [], game: startGame(teamA, teamB, 1, options), pinnedLines: [],
-  };
-}
-
-export function setAssignment(series: SeriesState, assignment: Assignment): SeriesState {
-  const game = activeGame(series);
-  if (game.actions.length || series.pinnedLines.length) throw new Error("Choose sides before drafting or pinning a line");
-  return { ...series, game: startGame(series.teamA, series.teamB, game.number, assignment) };
-}
-
-function withActions(series: SeriesState, actions: readonly Action[]): SeriesState {
-  const game = activeGame(series);
-  assertDraft(actions, game.firstPick, vault(series), catalogOf(series));
-  return { ...series, game: { ...game, actions } };
-}
-
-export function landingRole(series: SeriesState, actions: readonly Action[], side: Side, champion: string): Role {
-  const c = catalogOf(series).byName.get(champion);
-  if (!c) throw new Error(`Unknown champion ${champion}`);
-  const open = openRoles(actions, side);
-  const { blueTeam, redTeam } = activeGame(series);
-  const pool = series.pools?.[(side === "blue" ? blueTeam : redTeam) === series.teamA ? "teamA" : "teamB"];
-  const pooled = pool ? [c.role, ...c.flex, ...open].filter((r) => pool[r].includes(champion)) : [];
-  return [...pooled, c.role, ...c.flex].find((r) => open.includes(r)) ?? open[0];
-}
-
-export function applyAction(series: SeriesState, input: string | Action, role?: Role): SeriesState {
-  const { actions, firstPick } = activeGame(series);
-  if (actions.length >= DRAFT_ORDER.length) throw new Error("Draft already complete");
-  const step = stepAt(actions.length, firstPick);
-  const champion = typeof input === "string" ? input : input.champion;
-  const action: Action = typeof input === "string" ? { ...step, champion } : { ...input };
-  if (role !== undefined) action.role = role;
-  if (typeof input === "string" && step.kind === "pick" && action.role === undefined) action.role = landingRole(series, actions, step.side, champion);
-  return withActions(series, [...actions, action]);
-}
-
-export function movePick(series: SeriesState, index: number, role: Role): SeriesState {
-  const { actions } = activeGame(series);
-  const pick = actions[index];
-  if (pick?.kind !== "pick") throw new Error("Choose a pick to move");
-  return withActions(series, actions.map((action) => {
-    if (action === pick) return { ...action, role };
-    if (action.side === pick.side && action.role === role) return { ...action, role: pick.role };
-    return action;
-  }));
-}
-
-export function undoAction(series: SeriesState): SeriesState {
-  const game = activeGame(series);
-  return game.actions.length ? withActions(series, game.actions.slice(0, -1)) : series;
-}
-
-export function autoDraftRemaining(series: SeriesState, world: World): SeriesState {
-  return withActions(series, project(openRoom(world, series)).actions);
-}
-
-export { autoDraftRemaining as autoDraftGame };
-
-export function lineLetter(index: number): string {
-  let letter = "";
-  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) letter = String.fromCharCode(65 + (n - 1) % 26) + letter;
-  return letter;
-}
-
-export function pinLine(series: SeriesState): SeriesState {
-  const { actions } = activeGame(series);
-  const line = { letter: lineLetter(series.pinnedLines.length), actions: actions.map((a) => ({ ...a })) };
-  return { ...series, pinnedLines: [...series.pinnedLines, line] };
-}
-
-export function pinnedLine(series: SeriesState, letter: string): PinnedLine {
-  const line = series.pinnedLines.find((l) => l.letter === letter);
-  if (!line) throw new Error("Unknown pinned line");
-  return line;
-}
-
-export function restoreLine(series: SeriesState, letter: string): SeriesState {
-  return withActions(series, pinnedLine(series, letter).actions);
-}
-
-export function lockGame(series: SeriesState, winnerTeamId: string, next?: Assignment): SeriesState {
-  const game = activeGame(series);
-  if (game.actions.length !== DRAFT_ORDER.length) throw new Error("Complete all 20 draft steps before locking the game");
-  if (winnerTeamId !== series.teamA && winnerTeamId !== series.teamB) throw new Error("Winner must be a team in this series");
-  assertDraft(game.actions, game.firstPick, vault(series), catalogOf(series));
-  const finished: FinishedGame = {
-    ...game,
-    winner: winnerTeamId === game.blueTeam ? "blue" : "red",
-    ...(series.pinnedLines.length ? { pinnedLines: series.pinnedLines } : {}),
-  };
-  const finishedGames = [...series.finishedGames, finished];
-  const assignment = next ?? { firstSide: game.blueTeam === series.teamA ? "blue" : "red", firstPick: other(finished.winner) };
-  return {
-    ...series,
-    finishedGames,
-    game: seriesOver(finishedGames, BEST_OF) ? null : startGame(series.teamA, series.teamB, game.number + 1, assignment),
-    pinnedLines: [],
-  };
-}
-
-export function reopenGame(series: SeriesState): SeriesState {
-  const finished = series.finishedGames.at(-1);
-  if (!finished) throw new Error("No finished game to reopen");
-  if (finished.picksOnly) throw new Error("A game entered as picks has no draft to reopen");
-  const { winner, pinnedLines = [], ...game } = finished;
-  return { ...series, finishedGames: series.finishedGames.slice(0, -1), game, pinnedLines };
-}
-
-function starter(): SeriesState {
-  const draft = (s: SeriesState, names: string[]) => names.reduce((state, name) => applyAction(state, name), s);
-  const start = createNewSeries({ teamA: "cirrus", teamB: "halcyon", firstSide: "blue", firstPick: "blue" });
-  const first = draft(start, [
-    "Lynx", "Harrow", "Glint", "Dart", "Psalm", "Tether",
-    "Corvid", "Falcon", "Aether", "Bolt", "Anchorite", "Quarry",
-    "Gloam", "Comet", "Nocta", "Obelisk", "Basalt", "Ember", "Kestrin", "Mender",
-  ]);
-  const second = draft(lockGame(first, start.teamA), [
-    "Harrow", "Prism", "Wraithe", "Mire", "Tether", "Solace",
-    "Iridel", "Sable", "Lance", "Vesper", "Arbalest", "Oriel",
-    "Psalm", "Ironvale", "Quill", "Volley", "Talus", "Morrow", "Cantor", "Tessera",
-  ]);
-  const current = draft(lockGame(second, start.teamB, { firstSide: "red", firstPick: "red" }), [
-    "Thicket", "Gloam", "Glint", "Nocta", "Psalm", "Dart", "Rune", "Dusk", "Ricochet",
-  ]);
-  const a = pinLine(draft(current, ["Harrow", "Strafe"]));
-  const b = pinLine(draft({ ...current, pinnedLines: a.pinnedLines }, ["Ironvale", "Kite"]));
-  return { ...current, pinnedLines: b.pinnedLines };
-}
-
-export const STARTER_SERIES = starter();
