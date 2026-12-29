@@ -98,13 +98,17 @@ h2 {
 
 .glyph {
   flex: none;
+  fill: currentColor;
+  vertical-align: -2px;
 }
 
-.glyph path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linejoin: round;
+.lane-short {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .lane-long { display: none; }
+  .lane-short { display: inline; }
 }
 
 .icon {

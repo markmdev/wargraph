@@ -6,7 +6,7 @@ import { teamLabel } from "./names.ts";
 import { RIOT_NOTICE } from "./notice.ts";
 import { BEST_OF, seriesTeamName, sideTeam } from "./scenario.ts";
 import { isShowcase } from "./showcase.ts";
-import { lineLabel, bandOf, COMFORT_GAMES, comfortToday, gameLabel, hasPool, isEntered, offComfort, lineCost, lineText, replyBand, type LineEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
+import { lineLabel, bandOf, comfortMeaning, leftLabel, stepGap, comfortToday, gameLabel, hasPool, isEntered, offComfort, lineCost, lineText, replyBand, type LineEval, type CostSide, type PoolColumn, type Room } from "./warroom.ts";
 
 export interface Dossier {
   body: string;
@@ -26,7 +26,7 @@ export function dragonLabels({ game, series }: Room): Record<string, string> {
 }
 
 function poolTable(next: PoolColumn, room: Room): string {
-  const title = esc(gameLabel(next.game, next.conditional));
+  const title = esc(`${gameLabel(next.game, next.conditional)} · ${leftLabel(next)}`);
   const { us, them } = names(room);
   const list = (r: Role, seat: "us" | "them") => next.cells[r][seat].map(esc).join(", ") || `<em>${isEntered(room, seat, r) ? "none left" : "not entered"}</em>`;
   const rows = ROLES.map((r) => `<tr><th>${ROLE_LABEL[r]}</th><td>${list(r, "us")}</td><td>${list(r, "them")}</td></tr>`).join("");
@@ -75,20 +75,19 @@ function costBlock(room: Room, chosen: LineEval, other: LineEval): string {
   const row = (label: string, cell: (c: CostSide) => string) => `<tr><th>${label}</th>${sides.map((c) => `<td>${cell(c)}</td>`).join("")}</tr>`;
   const todayRow = (team: string, seat: "us" | "them") => row(`Game ${room.game.number} · ${team} comfort picks`, (c) => todayText(room, c.eval, seat));
   const known = (seat: "us" | "them", text: string) => (hasPool(room, seat) ? text : "Not entered");
-  const left = (kept: string[], verb: string, gone: string[]) => `${kept.length} left${gone.length ? `, ${verb} ${gone.map(esc).join(", ")}` : ""}`;
+  const left = (line: LineEval, kept: string[], verb: string, gone: string[]) => `${kept.length} ${leftLabel(line.pools.next!)}${gone.length ? `, ${verb} ${gone.map(esc).join(", ")}` : ""}`;
   const next = cost.game === null ? "" : esc(gameLabel(cost.game, cost.conditional));
-  const poolRows = cost.game === null ? "" : row(`${next} · ${us} comfort picks`, (c) => known("us", left(c.usLeft, "spends", c.usSpent))) + row(`${next} · ${them} comfort picks`, (c) => known("them", left(c.themLeft, "loses", c.themLost)));
+  const poolRows = cost.game === null ? "" : row(`${next} · ${us} comfort picks`, (c) => known("us", left(c.eval, c.usLeft, "spends", c.usSpent))) + row(`${next} · ${them} comfort picks`, (c) => known("them", left(c.eval, c.themLeft, "loses", c.themLost)));
+  const gap = stepGap(other, chosen);
   return `<section data-field="cost"><h3>${cost.game === null ? "Comfort today" : "Next-game cost"}</h3>
-    <table><tr><th></th>${sides.map((c) => `<th>${lineLabel(c.eval)}</th>`).join("")}</tr>
+    <table><tr><th></th>${sides.map((c) => `<th>${lineLabel(c.eval)}${c.eval === other && gap ? ` · ${gap}` : ""}</th>`).join("")}</tr>
       ${room.record ? row(`${them} answer`, (c) => c.reply.map((r) => `${esc(r.champion)} ${replyBand(r)}`).join(", ")) : ""}
       ${todayRow(us, "us")}${cost.game === null ? todayRow(them, "them") : ""}
       ${poolRows}
       ${room.record ? row(`${us} first dragon by 14:00 in similar drafts`, (c) => (c.dragon ? bandOf(c.dragon) : esc(c.eval.refusals[0]))) : ""}
     </table>
-    <p class="note">${meaning(room)}${cost.game === null ? "" : " A line spends the comfort picks it locks that the other line would leave legal."}</p></section>`;
+    <p class="note">${comfortMeaning(room)}${cost.game === null || gap ? "" : " A line spends the comfort picks it locks that the other line would leave legal."}</p></section>`;
 }
-
-const meaning = (room: Room) => (room.record ? `A comfort pick has ${COMFORT_GAMES}+ games in its role.` : "A comfort pick is in the pool entered for its role.");
 
 export const laterGameNote = (game: number) => `Game ${game + 2} depends on the Game ${game + 1} draft.`;
 
@@ -110,8 +109,9 @@ export function buildDossier(room: Room, chosen: LineEval, others: LineEval[] = 
   const alternatives = others
     .map((o) => {
       const bands = o.macro?.bands;
+      const gap = stepGap(o, chosen);
       const read = !record ? "" : ` — ${bands ? `${team.us} took first dragon in ${bandOf(bands[us])} of similar drafts` : esc(o.refusals[0])}`;
-      return `<li><strong>${lineLabel(o)}</strong> · ${esc(lineText(o.projection.line)) || "No picks yet"}${read}</li>`;
+      return `<li><strong>${lineLabel(o)}</strong>${gap ? ` · ${gap}` : ""} · ${esc(lineText(o.projection.line)) || "No picks yet"}${read}</li>`;
     })
     .join("");
   const next = chosen.pools.next;

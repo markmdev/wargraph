@@ -1,4 +1,4 @@
-import { ROLES, ROLE_LABEL, type Role } from "./champions.ts";
+import { ROLES, type Role } from "./champions.ts";
 import { FLOOR } from "./cohort.ts";
 import { dragonLabels, laterGameNote } from "./dossier.ts";
 import { $, $$, esc } from "./dom.ts";
@@ -7,10 +7,9 @@ import { teamLabel } from "./names.ts";
 import { goldText } from "./macro.ts";
 import { BEST_OF } from "./scenario.ts";
 import { goldChart, goldSpan, schematic } from "./schematic.ts";
-import { comfortMeaning } from "./comfort-table.ts";
-import { glyph, ICON } from "./svg.ts";
+import { lane, ICON } from "./svg.ts";
 import { lineKey, type DeskActions, type DeskView } from "./view.ts";
-import { gameLabel, isEntered, lineLabel, type LineEval, type PoolColumn } from "./warroom.ts";
+import { comfortMeaning, leftLabel, gameLabel, isEntered, lineLabel, type LineEval, type PoolColumn } from "./warroom.ts";
 
 export const SECTIONS = ["macro", "pools"] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -61,15 +60,15 @@ function pools(view: DeskView, e: LineEval): string {
   const { now, next } = e.pools;
   const rows = ROLES.map((r) => {
     const back = next ? e.actions.filter((a) => a.kind === "ban" && next.cells[r].us.includes(a.champion)).map((a) => a.champion) : [];
-    return `<tr><th scope="row">${glyph(r, 12)}<span>${ROLE_LABEL[r]}</span></th>${poolCell(view, now, r, [])}${next ? poolCell(view, next, r, back) : ""}</tr>`;
+    return `<tr><th scope="row">${lane(r)}</th>${poolCell(view, now, r, [])}${next ? poolCell(view, next, r, back) : ""}</tr>`;
   }).join("");
   const nextHead = !next
     ? ""
     : next.conditional
-      ? `<th scope="col" data-conditional="true">${gameLabel(next.game, true)}${next.game === BEST_OF && view.room.record ? ` · ${view.room.record.world.g5.band} of series get there` : ""}</th>`
-      : `<th scope="col">Game ${next.game}, after this draft</th>`;
+      ? `<th scope="col" data-conditional="true">${gameLabel(next.game, true)} · ${leftLabel(next)}${next.game === BEST_OF && view.room.record ? ` · ${view.room.record.world.g5.band} of series get there` : ""}</th>`
+      : `<th scope="col">Game ${next.game} · ${leftLabel(next)}</th>`;
   const later = next && !next.conditional ? `<p class="pools-note" data-testid="later-note" data-conditional="true">${esc(laterGameNote(view.room.game.number))}</p>` : "";
-  return `<div class="sec-head"><h2>Comfort picks left by role</h2><span class="sub">Comfort means ${comfortMeaning(view)}</span></div>
+  return `<div class="sec-head"><h2>Comfort picks left by role</h2><span class="sub">${comfortMeaning(view.room)}</span></div>
     <table aria-label="Comfort picks left by role"><thead><tr><th scope="col"><span class="sr">Role</span></th><th scope="col">Game ${now.game}, now</th>${nextHead}</tr></thead><tbody>${rows}</tbody></table>${later}`;
 }
 

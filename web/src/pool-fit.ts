@@ -3,7 +3,8 @@ import { other } from "./fearless.ts";
 import type { Team } from "./history.ts";
 import { openRoles } from "./policy.ts";
 import { sideTeam } from "./scenario.ts";
-import { landingRole } from "./series.ts";
+import { applyAction, landingRole } from "./series.ts";
+import { hasPool, pools, project } from "./warroom.ts";
 import type { DeskView } from "./view.ts";
 
 export interface PoolFit {
@@ -37,4 +38,13 @@ export function poolFit(view: DeskView, filter: Role | null): PoolFit | null {
     comfort: (champion) => judged(champion).some((r) => pools[r].includes(champion)),
     plays: (c, r) => c.role === r || c.flex.includes(r) || pools[r].includes(c.name),
   };
+}
+
+export function previewPick(view: DeskView, champion: string, role?: Role) {
+  const { room, current, step } = view;
+  if (!view.editable || step?.kind !== "pick" || !current.pools.next || (!hasPool(room, "us") && !hasPool(room, "them"))) return null;
+  const series = { ...room.series, game: { ...room.game, actions: current.actions } };
+  const game = applyAction(series, champion, view.target ?? role).game!;
+  const projection = project({ ...room, game });
+  return pools(room, game.actions, projection.actions).next;
 }

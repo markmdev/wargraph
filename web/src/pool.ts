@@ -1,12 +1,13 @@
 import { ROLES, ROLE_LABEL, type Catalog, type Champion, type Role } from "./champions.ts";
+import { previewCost } from "./cost.ts";
 import { $, $$, esc } from "./dom.ts";
 import { picksOf, type Action } from "./fearless.ts";
 import { face } from "./faces.ts";
 import { teamLabel } from "./names.ts";
-import { openRole, poolFit, type PoolFit } from "./pool-fit.ts";
+import { openRole, poolFit, previewPick, type PoolFit } from "./pool-fit.ts";
 import { catalogOf } from "./scenario.ts";
 import { bestOpen, matches, narrow } from "./search.ts";
-import { glyph, ICON } from "./svg.ts";
+import { lane, ICON } from "./svg.ts";
 import { resultLine, sideLabel, stepLabel, type DeskActions, type DeskView, type Step } from "./view.ts";
 import { hasPool, replyBand, type Room } from "./warroom.ts";
 
@@ -25,6 +26,7 @@ let query = "";
 let roleFilter: Role | null = null;
 let comfortOnly = false;
 let marked: string | null = null;
+let armed: HTMLButtonElement | null = null;
 let stocked: Catalog | null = null;
 let tiles = new Map<string, Tile>();
 let arranged: readonly Champion[] = [];
@@ -54,7 +56,7 @@ function tileState(view: DeskView): (name: string) => { state: string; note: str
 }
 
 function poolFrame(): string {
-  const roles = ROLES.map((r) => `<button type="button" data-role="${r}" aria-pressed="false">${glyph(r, 11)}<span>${ROLE_LABEL[r]}</span></button>`).join("");
+  const roles = ROLES.map((r) => `<button type="button" data-role="${r}" aria-pressed="false">${lane(r)}</button>`).join("");
   return `<header class="pool-head"><h2>Champion pool</h2><span class="pool-count"></span>
       <div class="pool-now" data-testid="pool-now"></div>
       <button type="button" class="sheet-btn" data-action="undo-pool" aria-label="Undo last step">${ICON.undo}</button>
@@ -101,6 +103,8 @@ function neighbour(open: HTMLButtonElement[], from: HTMLButtonElement, key: stri
 }
 
 function mark(name: string | null) {
+  armed?.classList.remove("armed");
+  armed = null;
   if (marked) tiles.get(marked)?.button.classList.remove("match");
   marked = name;
   const input = search();
@@ -113,10 +117,26 @@ function mark(name: string | null) {
   say();
 }
 
-function say() {
+function say(button?: HTMLButtonElement) {
+  if (!last) return;
+  const tile = button ?? armed ?? (marked ? tiles.get(marked)?.button : null);
+  const name = tile?.dataset.champ;
+  const role = (tile?.dataset.role as Role | undefined) ?? fit?.role ?? undefined;
+  const after = name && !tile?.disabled ? previewPick(last, name, role) : null;
+  const preview = previewCost(last, after);
+  const summary = $(".pool-now p");
+  if (summary) {
+    summary.classList.toggle("show-cost", !!preview);
+    summary.textContent = preview || resultLine(last);
+  }
   const found = stocked && query.trim() ? matches(stocked, query)[0] : undefined;
   const out = found && found.rank <= 1 ? tiles.get(found.champion.name)?.out : "";
-  $(".pool-stat").textContent = marked && step ? `Enter ${step.kind === "ban" ? "bans" : "picks"} ${marked}` : out || caption;
+  const enter = marked && step ? `Enter ${step.kind === "ban" ? "bans" : "picks"} ${marked}` : "";
+  const stat = $(".pool-stat");
+  stat.classList.toggle("show-cost", !!preview);
+  if (armed) stat.textContent = `Tap ${name} again to pick${phone() ? "" : ` · ${preview}`}`;
+  else if (preview && !phone()) stat.textContent = `${name === marked ? enter : name} · ${preview}`;
+  else stat.textContent = enter || out || caption;
 }
 
 function applyFilter() {
@@ -258,10 +278,24 @@ export function mountPool(actions: DeskActions) {
   media.addEventListener("change", dock);
   dock();
 
+  // WHY: WebKit can report a touch as a mouse click after a touch pointerdown.
+  let touch = false;
+  pool.addEventListener("pointerdown", (ev) => {
+    touch = ev.pointerType === "touch";
+  });
   pool.addEventListener("click", (ev) => {
+    const tap = ev.pointerType === "touch" || (ev.detail > 0 && (touch || phone()));
+    touch = false;
     const el = ev.target as HTMLElement;
     const tile = el.closest<HTMLButtonElement>(".tile");
     if (tile && !tile.disabled) {
+      if (tap && step?.kind === "pick" && last?.current.pools.next && fit && (hasPool(last.room, "us") || hasPool(last.room, "them")) && tile !== armed) {
+        armed?.classList.remove("armed");
+        armed = tile;
+        armed.classList.add("armed");
+        say(tile);
+        return;
+      }
       actions.play(tile.dataset.champ!, (tile.dataset.role as Role | undefined) ?? fit?.role ?? undefined);
       $<HTMLElement>(".grid-scroll", pool).scrollTop = 0;
       if (ev.detail === 0) $<HTMLElement>(`.grid .tile[tabindex="0"]`, pool)?.focus();
@@ -287,9 +321,23 @@ export function mountPool(actions: DeskActions) {
     if (el.closest("[data-action=undo-pool]")) actions.undo();
     if (el.closest("[data-action=close-pool]")) sheet().close();
   });
+  pool.addEventListener("pointerover", (ev) => {
+    if (ev.pointerType !== "mouse") return;
+    const tile = (ev.target as HTMLElement).closest<HTMLButtonElement>(".tile:enabled");
+    if (tile && !tile.contains(ev.relatedTarget as Node | null)) say(tile);
+  });
+  pool.addEventListener("pointerout", (ev) => {
+    if (ev.pointerType !== "mouse") return;
+    const tile = (ev.target as HTMLElement).closest(".tile");
+    if (tile && !tile.contains(ev.relatedTarget as Node | null)) say();
+  });
+  pool.addEventListener("focusout", (ev) => {
+    if ((ev.target as HTMLElement).matches(".tile")) say();
+  });
   pool.addEventListener("focusin", (ev) => {
     const at = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
     const group = at?.closest(ROVING);
+    if (at?.matches(".tile")) say(at);
     if (group) for (const b of $$<HTMLButtonElement>("button", group)) b.tabIndex = b === at ? 0 : -1;
   });
   pool.addEventListener("keydown", (ev) => {

@@ -71,12 +71,30 @@ export async function walkCoach({ page, phone, portraits, click, inspect, downlo
     await click('[data-add="Garen"]');
     if (phone) await page.locator("[data-action=done-picking]").click();
     await inspect("full setup");
+    const cells = () => page.locator(".setup [data-cell]").evaluateAll((items) => items.map((el) => el.getAttribute("aria-label")));
+    const filled = await cells();
+    for (const close of [() => page.keyboard.press("Escape"), () => page.goBack()]) {
+      await close();
+      await page.locator("dialog.setup").waitFor({ state: "hidden" });
+      await click(page.getByTestId("start-own"));
+      assert.deepEqual(await cells(), filled);
+      assert.equal(await page.locator("[name=nameA]").inputValue(), ` ${TEAMS[0]} `);
+      assert.equal(await page.locator("[name=count]:checked").inputValue(), "2");
+    }
     await start.click();
     const state = await probe();
     assert.deepEqual([state.own, state.game, state.locks, state.set], [true, 3, 20, 0]);
     assert.notEqual(await saved(), mine);
     assert.deepEqual(await page.getByTestId("board").locator(".team-name").allTextContents(), TEAMS);
     await inspect("own Game 3");
+    const second = await page.context().newPage();
+    try {
+      await second.goto(page.url());
+      assert.deepEqual(await second.getByTestId("board").locator(".team-name").allTextContents(), TEAMS);
+      assert.equal(await second.evaluate(() => window.__wargraph.state().locks), 20);
+    } finally {
+      await second.close();
+    }
   }
 
   async function checkSeats() {
@@ -174,13 +192,13 @@ export async function walkCoach({ page, phone, portraits, click, inspect, downlo
     for (const name of REST.slice(0, 4)) await enter(name);
     if (phone) {
       assert.ok(await sheetOpen(), "The pool closed between picks");
-      assert.match(await page.getByTestId("pool-now").innerText(), /BLUE PICK 3[\s\S]*Today: 1\/2 comfort · Next game: \d+ vs \d+/i);
+      assert.match(await page.getByTestId("pool-now").innerText(), /BLUE PICK 3[\s\S]*Today: 1\/2 comfort · G4: \d+ vs \d+ left so far/i);
       await inspect("pool after ten picks");
     }
     await closePool();
     const mark = page.getByTestId("board").locator(".slot.set").filter({ hasText: "Garen" });
     assert.match(await mark.innerText(), /Not in pool/);
-    assert.match(await page.getByTestId("headline").textContent(), /^Today: 1\/2 comfort · Game 4: \d+ left$/);
+    assert.match(await page.getByTestId("headline").textContent(), /^Today: 1\/2 comfort · Game 4: \d+ left so far$/);
     assert.equal(await page.getByTestId("comfort-table").locator("tbody tr").count(), 5);
     assert.doesNotMatch(await page.locator(".desk").innerText(), /%|dragon/i, "An invented number reached a coach's own series");
     await inspect("own mid-draft");
@@ -215,12 +233,18 @@ export async function walkCoach({ page, phone, portraits, click, inspect, downlo
     for (const team of TEAMS) assert.ok(dossier.includes(team));
     assert.match(dossier, /WARGRAPH is not endorsed by Riot Games/);
     assert.doesNotMatch(dossier, /roster|invented|%/i);
-    await click('.pips [data-game="4"]');
+    await page.goBack();
+    await page.locator('.pips [data-game="4"][aria-current]').waitFor();
+    assert.equal((await probe()).review, false);
     await click(page.getByTestId("why-open"));
     await inspect("own pools by game");
-    await click("[data-action=close-why]");
+    await page.goBack();
+    await page.locator("dialog.why").waitFor({ state: "hidden" });
+    assert.equal((await probe()).shared, false);
+    assert.equal((await probe()).game, 4);
     const local = await saved();
-    await page.goto(await copy());
+    const original = await copy();
+    await page.goto(original);
     await page.getByTestId("leave-shared").waitFor();
     assert.deepEqual(await page.getByTestId("board").locator(".team-name").allTextContents(), TEAMS);
     assert.equal((await probe()).own, true);
@@ -228,11 +252,25 @@ export async function walkCoach({ page, phone, portraits, click, inspect, downlo
     assert.equal(await saved(), local);
     await click(page.getByTestId("series-switcher"));
     await inspect("series menu");
+    await click("[data-series=new]");
+    await click("[data-action=close-setup]");
+    await click(page.getByTestId("series-switcher"));
     await click("[data-series=edit]");
     await page.locator("[name=nameB]").fill("Harbor Ten");
+    await click('[data-cell="pool.A.TOP"]');
+    await click('[data-add="Gnar"]');
+    if (phone) await click("[data-action=done-picking]");
     await page.getByTestId("start-series").click();
     assert.deepEqual(await page.getByTestId("board").locator(".team-name").allTextContents(), [TEAMS[0], "Harbor Ten"]);
     assert.equal((await probe()).locks, 30);
+    await checkNewSeries(page, "Harbor Ten", false);
+    const updated = await copy();
+    const edited = await saved();
+    await checkLinkHistory(page, original, updated);
+    await checkLinkHistory(page, new URL("/#synthetic", updated).href, original);
+    assert.equal(await saved(), edited);
+    await click("[data-action=adopt-shared]");
+    await checkNewSeries(page, TEAMS[1], true);
     await click(page.getByTestId("series-switcher"));
     await click("[data-example=synthetic]");
     assert.equal(await page.getByRole("button", { name: /^Undo/ }).filter({ visible: true }).count(), 1);
@@ -248,23 +286,138 @@ export async function walkCoach({ page, phone, portraits, click, inspect, downlo
   await checkAfter();
 }
 
+export async function checkNewSeries(page, opponent, hasGnar) {
+  await page.getByTestId("series-switcher").click();
+  await page.locator("[data-series=new]").click();
+  const top = await page.locator('[data-cell="pool.A.TOP"]').getAttribute("aria-label");
+  assert.deepEqual([await page.locator("[name=nameB]").inputValue(), top.includes("Gnar")], [opponent, hasGnar]);
+  await page.locator("[data-action=close-setup]").click();
+}
+
+export async function checkLinkHistory(page, first, second) {
+  const snapshot = () => page.evaluate(() => ({
+    url: location.href,
+    teams: [...document.querySelectorAll(".board .team-name")].map((el) => el.textContent),
+    shared: window.__wargraph.state().shared,
+  }));
+  await page.goto(first);
+  const a = await snapshot();
+  await page.goto(second);
+  const b = await snapshot();
+  assert.ok(a.shared && b.shared);
+  assert.notDeepEqual(a.teams, b.teams);
+  await page.goBack();
+  assert.deepEqual(await snapshot(), a);
+  await page.goForward();
+  assert.deepEqual(await snapshot(), b);
+}
+
+export async function checkTouchPick(page) {
+  const state = () => page.evaluate(() => window.__wargraph.state());
+  const tile = page.locator('.grid .tile[data-champ="Taliyah"]');
+  const before = await state();
+  await tile.tap();
+  assert.equal((await state()).set, before.set, "First touch committed a pick");
+  assert.match(await page.locator(".lines .on").innerText(), /Mid 3 → 2/);
+  await tile.tap();
+  assert.equal((await state()).set, before.set + 1);
+  assert.deepEqual((await state()).nextComfort, [14, 8]);
+}
+
+export async function checkLaneVisibility(page) {
+  const clipped = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const table = document.querySelector(".table-scroll");
+    const bounds = table.getBoundingClientRect();
+    const bottom = Math.min(bounds.bottom, document.querySelector(".actions").getBoundingClientRect().top, innerHeight);
+    const rows = [...table.querySelectorAll(".comfort-table tbody tr")];
+    if (rows.length !== 5 || table.scrollTop) return ["Expected all five lanes without scrolling"];
+    const key = table.querySelector(".diff-key");
+    if (!key) return ["Missing comparison key"];
+    return [...rows, key].filter((row) => {
+      const box = row.getBoundingClientRect();
+      return !row.checkVisibility() || !box.height || box.top < bounds.top || box.bottom > bottom;
+    }).map((row) => row.dataset.role ?? "comparison key");
+  });
+  assert.deepEqual(clipped, [], "Comparison extends behind the action bar");
+}
+
+async function walkComparison({ page, phone, click, inspect }) {
+  const state = () => page.evaluate(() => window.__wargraph.state());
+  const search = page.locator(".pool input");
+  const pick = page.locator('.grid .tile[data-champ="Taliyah"]');
+  const preview = phone ? page.getByTestId("pool-now") : page.locator(".lines .on");
+  const pin = page.getByTestId("pin-line");
+  const close = async () => {
+    if (!phone) return;
+    await page.goBack();
+    await page.locator("dialog.pool-sheet").waitFor({ state: "hidden" });
+  };
+  await click(pin);
+  const before = await state();
+  if (phone) await click("[data-action=open-pool]");
+  else {
+    await pick.hover();
+    assert.match(await preview.innerText(), /Mid 3 → 2/);
+    await page.mouse.move(0, 0);
+    await pick.focus();
+    assert.match(await preview.innerText(), /Mid 3 → 2/);
+  }
+  await search.fill("tali");
+  assert.match(await preview.innerText(), /Mid 3 → 2/);
+  if (phone) await click(pick);
+  assert.deepEqual(await state(), before, "Preview committed the pick");
+  await inspect("pick preview");
+  await click(pick);
+  await close();
+  assert.deepEqual((await state()).nextComfort, [14, 8]);
+  assert.equal(await page.locator(".lines .delta").count(), 0);
+  assert.match(await page.locator(".lines").innerText(), /1 step behind/);
+  await click(pin);
+  await click(page.getByTestId("undo"));
+  if (phone) await click("[data-action=open-pool]");
+  await search.fill("Ezreal");
+  await search.press("Enter");
+  await close();
+  const mid = page.locator('.comfort-table [data-role="MID"] [data-seat="us"]');
+  assert.equal(await mid.locator(".num").textContent(), "3");
+  await click(page.locator('.lines [data-line="B"]'));
+  assert.equal(await mid.locator(".num").textContent(), "2");
+  assert.equal(await page.locator(".comfort-table .different").count(), 2);
+  assert.equal(await page.locator(".lines .delta").count(), 2);
+  await inspect("same step comparison");
+  assert.equal(await page.locator(".board [data-move]").count(), 0, "A pinned line offers a role move");
+  await click(page.locator('.lines [data-line="draft"]'));
+  await click(page.locator('.board [data-move="11"]'));
+  await inspect("move a pick");
+  await click(page.locator('.move-pick [data-to="JNG"]'));
+  assert.equal(await page.locator('.board [data-move="11"] .lane-long').textContent(), "Jungle");
+  assert.equal(await page.locator('.board [data-move="8"] .lane-long').textContent(), "Bot");
+  assert.equal((await state()).set, 12);
+  await click(page.getByTestId("series-switcher"));
+  await click("[data-example=showcase]");
+}
+
 export async function walkShowcase({ page, phone, click, inspect }) {
   await inspect("showcase");
   const board = page.getByTestId("board");
   assert.deepEqual(await board.locator(".team-name").allTextContents(), ["Cloud9", "Northern Lights Esports"]);
   assert.deepEqual(await board.locator(".score b").allTextContents(), ["1", "1"]);
-  assert.equal(await page.getByTestId("headline").textContent(), "Today: 1/2 comfort · Game 4: 15 left");
+  assert.equal(await page.getByTestId("headline").textContent(), "Today: 1/2 comfort · Game 4: 15 left so far");
   assert.equal(await page.getByTestId("comfort-table").locator("tbody tr").count(), 5);
   assert.equal(await board.locator(".slot.set .portrait").count(), 5);
   assert.match(await page.locator(".source").textContent(), /made up, not Cloud9’s/);
   assert.doesNotMatch(await page.locator(".desk").innerText(), /%|dragon/i, "The showcase shows an invented number");
+  await walkComparison({ page, phone, click, inspect });
   await click(page.getByTestId("start-own"));
   assert.deepEqual([await page.locator("[name=nameA]").inputValue(), await page.locator('[data-cell="pool.A.MID"]').getAttribute("aria-label")], ["", "Your team Mid pool: empty"], "Setup started from the example's teams");
-  await click("[data-action=example]");
+  await click("[data-action=close-setup]");
+  await click(page.getByTestId("series-switcher"));
+  await click("[data-example=synthetic]");
   assert.deepEqual(await board.locator(".team-name").allTextContents(), ["Halcyon Forge", "Cirrus Vanguard"]);
   await click(page.getByTestId("series-switcher"));
   await click("[data-example=showcase]");
-  assert.equal(await page.evaluate(() => sessionStorage.length), 0, "The showcase is saved as if it were the visitor's");
+  assert.equal(await page.evaluate(() => localStorage.length), 0, "The showcase is saved as if it were the visitor's");
   await click(page.getByTestId("series-switcher"));
   await inspect("series menu on the showcase");
   await page.keyboard.press("Escape");
@@ -312,7 +465,7 @@ export async function walkOnePool({ page, phone, click, inspect, download }) {
   if (phone) await page.locator("[data-action=done-picking]").click();
   await click(page.getByTestId("start-series"));
   const line = async () => page.getByTestId("bar-result").textContent();
-  assert.equal(await line(), "Next game: 2 left");
+  assert.equal(await line(), "G2: 2 left so far");
   await click(page.getByTestId("why-open"));
   const evidence = await page.getByTestId("why").innerText();
   assert.match(evidence, /not entered/);

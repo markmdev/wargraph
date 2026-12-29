@@ -27,7 +27,8 @@
 
 .comfort-table th,
 .comfort-table td {
-  height: 26px;
+  position: relative;
+  height: 31px;
   padding: 0 10px;
   border-top: 1px solid var(--line);
   text-align: left;
@@ -54,7 +55,17 @@
 }
 
 .comfort-table tbody th span {
-  margin-left: 8px;
+  margin-left: 6px;
+}
+.comfort-table .different, .diff-key {
+  box-shadow: inset 3px 0 var(--scrim);
+  background: #f2b33d0d;
+}
+.diff-key {
+  display: inline-block;
+  margin-left: 12px;
+  padding: 0 6px;
+  color: var(--text-2);
 }
 
 .comfort-table .num {
@@ -63,7 +74,7 @@
 }
 
 .comfort-table .names,
-.comfort-table .gone span,
+.comfort-table .gone .names,
 .comfort-table .unknown {
   font-size: var(--fs-caption);
   color: var(--text-2);
@@ -74,7 +85,7 @@
 }
 
 .comfort-table .gone,
-.comfort-table .gone span {
+.comfort-table .gone .names {
   color: var(--scrim);
 }
 
@@ -91,8 +102,15 @@
 }
 
 .mini.spent {
-  opacity: 0.28;
-  filter: grayscale(1);
+  position: relative;
+  filter: grayscale(.85);
+  opacity: .72;
+}
+.mini.spent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top right, transparent 46%, #111 47%, #fff 49% 51%, #111 53%, transparent 54%);
 }
 
 .no-pools {
@@ -110,6 +128,16 @@
 
 .today .raw {
   margin-left: 0;
+}
+
+.preview {
+  color: var(--scrim);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  vertical-align: middle;
+}
+.preview.same {
+  color: var(--text-2);
 }
 
 .num.short {
@@ -363,10 +391,10 @@
   }
 }
 
-@media (min-width: 901px) and (max-height: 899px) {
+@media (min-width: 901px) and (max-height: 980px) {
   .table-scroll {
-    gap: 8px;
-    padding: 8px 24px;
+    gap: 5px;
+    padding: 5px 24px;
   }
   .stephead {
     min-height: 32px;
@@ -391,25 +419,24 @@
     top: 2px;
   }
   .slots {
-    gap: 4px;
+    gap: 3px;
   }
   .slot > * {
-    height: 42px;
+    height: 39px;
   }
   .slot .sigil {
     width: 34px;
     height: 34px;
   }
   .cost {
-    padding-top: 8px;
+    padding-top: 6px;
   }
   .lines thead th {
     height: 24px;
   }
   .lines tbody td {
     height: 36px;
-    padding-top: 3px;
-    padding-bottom: 3px;
+    padding-block: 3px;
   }
   .line-pick {
     height: 32px;
@@ -417,20 +444,20 @@
   .comfort-table {
     margin-top: 4px;
   }
-  .comfort-table th,
-  .comfort-table td {
-    height: 23px;
-  }
-  .comfort-table thead th {
-    height: 22px;
+  .comfort-table tbody th,
+  .comfort-table tbody td {
+    height: 28px;
   }
   .mini .sigil {
-    width: 18px;
-    height: 18px;
+    width: 26px;
+    height: 26px;
   }
   .num-cell small {
     margin-top: 1px;
     line-height: 1.25;
+  }
+  .cost-head {
+    margin-bottom: 0;
   }
   .cost-sub {
     margin-top: 6px;
@@ -441,8 +468,59 @@
   }
 }
 
+@media (min-width: 901px) and (max-height: 875px) {
+  .topbar {
+    height: 50px;
+  }
+  .team {
+    align-items: center;
+  }
+  .team-notes {
+    flex-basis: auto;
+  }
+  .team-name {
+    font-size: var(--fs-head);
+  }
+  .lanes {
+    margin-top: 6px;
+  }
+  .slot > * {
+    height: 38px;
+  }
+  .slot .sigil {
+    width: 32px;
+    height: 32px;
+  }
+  .cost {
+    padding-top: 4px;
+  }
+  .cost-sub {
+    margin-top: 4px;
+  }
+  .lines thead th,
+  .comfort-table thead th {
+    height: 20px;
+  }
+  .lines tbody td {
+    height: 32px;
+    padding-block: 1px;
+  }
+  .line-pick {
+    height: 30px;
+  }
+  .comfort-table tbody th,
+  .comfort-table tbody td {
+    height: 26px;
+  }
+  .mini .sigil {
+    width: 24px;
+    height: 24px;
+  }
+}
+
 @media (max-width: 900px) {
   .minis {
+    gap: 2px;
     flex-wrap: wrap;
     max-width: calc(100% - 20px);
     padding: 3px 0;
@@ -576,7 +654,7 @@
     flex-wrap: wrap;
   }
   .cost-head h2 {
-    flex-basis: 100%;
+    display: none;
   }
   .cost-tools {
     flex-wrap: wrap;
@@ -594,17 +672,27 @@
   .lines tbody tr {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 8px;
-    padding: 2px 6px 12px;
+    gap: 0 3px;
+    padding: 2px 4px 12px;
   }
   .lines:not(.own) tbody tr {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     row-gap: 10px;
   }
   .comfort-table th:first-child {
-    width: 34px;
+    width: 64px;
     padding: 0 4px;
-    font-size: 0;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  .comfort-table thead th {
+    padding-block: 5px;
+  }
+  .comfort-table .names {
+    white-space: normal;
+  }
+  .diff-key {
+    margin: 4px 0;
   }
   .comfort-table th,
   .comfort-table td {
@@ -623,7 +711,7 @@
   }
   .lines tbody td {
     height: auto;
-    padding: 0 6px;
+    padding: 0 3px;
   }
   .lines td::before {
     content: attr(data-label);

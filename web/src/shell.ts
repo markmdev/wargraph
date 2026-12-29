@@ -28,7 +28,7 @@ export function mountShell(app: HTMLElement, actions: DeskActions, setup: Setup)
       <button type="button" role="menuitem" data-series="new">New series</button>
       <button type="button" role="menuitem" data-example="showcase">Example series</button>
       <button type="button" role="menuitem" data-example="synthetic">Synthetic backtest example</button>
-      <p class="menu-note">Saved in this tab · use Copy link to open elsewhere.</p>
+      <p class="menu-note"></p>
     </div>
     <ol class="pips" aria-label="Series games"></ol>
     <button type="button" class="btn primary start-own" data-testid="start-own">Start your draft</button>
@@ -118,6 +118,7 @@ export function renderShell(view: DeskView) {
     ? `Example series: the pools, picks and results are made up, not Cloud9’s. ${riot}`
     : coach ? `Teams, pools and results are what you entered. ${riot}` : "Synthetic example: teams, champions and games are invented.";
   const banner = $<HTMLElement>(".banner");
+  $(".menu-note").textContent = view.shared ? "Read-only · Edit this draft to save a copy." : view.unsaved ?? "Saved in this browser · Copy link to share.";
   const message = view.broken ?? view.unsaved;
   banner.hidden = !view.shared && message === null;
   banner.innerHTML = view.shared

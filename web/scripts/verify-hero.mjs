@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { walkBrokenLink, walkCoach, walkOnePool, walkShowcase, walkSteady } from "./coach-walk.mjs";
+import { checkLaneVisibility, checkTouchPick, walkBrokenLink, walkCoach, walkOnePool, walkShowcase, walkSteady } from "./coach-walk.mjs";
 import { serve } from "./serve.mjs";
 import { measure, watchClick, watchMotion } from "./measure.mjs";
 
@@ -74,7 +74,7 @@ async function walk(page, origin, phone) {
     return { picks: names(".slot.set .nm"), bans: names(".ban.set .nm") };
   });
   const locked = [];
-  const saved = () => page.evaluate(() => JSON.stringify(sessionStorage));
+  const saved = () => page.evaluate(() => JSON.stringify(localStorage));
   const line = (letter) => page.getByTestId("cost").locator(`button[data-line="${letter}"]`);
   const gamePip = (number) => page.locator(`.pips [data-game="${number}"]`);
   const lock = page.getByTestId("lock-game");
@@ -119,7 +119,9 @@ async function walk(page, origin, phone) {
   const choose = async () => {
     const name = await tiles.evaluateAll((nodes) => nodes.filter((e) => !e.disabled)
       .map((e) => e.dataset.champ).sort((a, b) => b.length - a.length)[0]);
-    await click(page.getByTestId("pool-grid").locator(`button[data-champ="${name}"]`));
+    const tile = page.getByTestId("pool-grid").locator(`button[data-champ="${name}"]`);
+    await click(tile);
+    if (phone && await tile.evaluate((el) => el.classList.contains("armed"))) await click(tile);
     if (phone) assert.ok(await sheetOpen(), "The pool closed after one step");
     await closePool();
     return name;
@@ -203,6 +205,7 @@ async function walk(page, origin, phone) {
     const suggestion = page.getByTestId("likely").locator("button:not([data-role=SUP])").first();
     const champion = await suggestion.getAttribute("data-champ");
     await click(suggestion);
+    if (phone) await click(suggestion);
     await closePool();
     const selected = page.getByTestId("board").locator(".slot.set").filter({ hasText: champion });
     assert.equal(await selected.locator(".slot-role").textContent(), role, "Suggestion replaced the explicit slot");
@@ -393,7 +396,7 @@ async function walk(page, origin, phone) {
     await click(page.getByTestId("series-switcher"));
     await click("[data-example=showcase]");
     await walkOnePool({ page, phone, click, inspect, download });
-    await page.evaluate(() => sessionStorage.clear());
+    await page.evaluate(() => localStorage.clear());
     await page.goto("about:blank");
     await walkBrokenLink({ page, origin, inspect });
 
@@ -404,6 +407,17 @@ async function walk(page, origin, phone) {
     assert.equal(await page.locator("details[open]").count(), 0);
     await page.locator("details summary").first().click();
     await inspect("results, one section open");
+    await page.locator('a[href="/#synthetic"]').click();
+    await page.getByTestId("board").waitFor();
+    assert.deepEqual(await page.getByTestId("board").locator(".team-name").allTextContents(), ["Halcyon Forge", "Cirrus Vanguard"]);
+    assert.equal(await page.evaluate(() => localStorage.length), 0, "Opening the example saved it over the coach's series");
+    if (phone) {
+      await click("[data-action=adopt-shared]");
+      await pool();
+      await page.goBack();
+      await page.locator("dialog.pool-sheet").waitFor({ state: "hidden" });
+      await page.getByTestId("board").waitFor();
+    }
   } catch (error) {
     fail(error.message);
   }
@@ -419,13 +433,29 @@ let browser;
 let passed = 0;
 try {
   browser = await chromium.launch();
+  const tablet = await browser.newPage({ viewport: { width: 1180, height: 820 }, hasTouch: true, reducedMotion: "reduce" });
+  await tablet.route(PORTRAITS, (route) => route.fulfill({ contentType: "image/svg+xml", body: FACE }));
+  await tablet.goto(`http://127.0.0.1:${port}`);
+  await checkTouchPick(tablet);
+  await tablet.getByTestId("pin-line").tap();
+  await tablet.getByTestId("undo").tap();
+  await tablet.locator('.grid .tile[data-champ="Ezreal"]').click();
+  assert.equal(await tablet.locator(".comfort-table .different").count(), 2);
+  for (const [width, height] of sizes) {
+    if (width <= 900) continue;
+    await tablet.setViewportSize({ width, height });
+    await checkLaneVisibility(tablet);
+  }
+  await tablet.close();
+  console.log("PASS · landscape touch preview and desktop lane visibility");
   const results = await Promise.all(sizes.map(async ([width, height]) => {
     const phone = width === 390;
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width, height }, isMobile: phone, hasTouch: phone, reducedMotion: "reduce",
     });
+    const page = await context.newPage();
     const result = await walk(page, `http://127.0.0.1:${port}`, phone);
-    await page.close();
+    await context.close();
     return { name: `${width}×${height}`, ...result };
   }));
   for (const { name, states, targets, timings, failures, behindBar } of results) {

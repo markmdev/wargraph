@@ -48,10 +48,6 @@ dialog.setup[open] {
   border-top: 1px solid var(--line-2);
 }
 
-.setup form > footer .quiet {
-  margin-left: -14px;
-}
-
 .setup form > footer .primary {
   height: 40px;
   padding: 0 22px;
@@ -389,10 +385,6 @@ dialog.setup[open] {
     gap: 6px 8px;
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
   }
-  .setup form > footer .quiet {
-    margin-left: 0;
-    padding: 0 4px;
-  }
   .setup form > footer .primary {
     flex: 1;
     height: 44px;
@@ -422,11 +414,12 @@ dialog.setup[open] {
     height: 44px;
   }
   .matrix {
-    grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
     gap: 6px;
   }
   .row-name {
-    font-size: 0;
+    gap: 5px;
+    font-size: var(--fs-caption);
   }
   .cell {
     height: 44px;

@@ -71,6 +71,17 @@ export function applyAction(series: SeriesState, input: string | Action, role?: 
   return withActions(series, [...actions, action]);
 }
 
+export function movePick(series: SeriesState, index: number, role: Role): SeriesState {
+  const { actions } = activeGame(series);
+  const pick = actions[index];
+  if (pick?.kind !== "pick") throw new Error("Choose a pick to move");
+  return withActions(series, actions.map((action) => {
+    if (action === pick) return { ...action, role };
+    if (action.side === pick.side && action.role === role) return { ...action, role: pick.role };
+    return action;
+  }));
+}
+
 export function undoAction(series: SeriesState): SeriesState {
   const game = activeGame(series);
   return game.actions.length ? withActions(series, game.actions.slice(0, -1)) : series;

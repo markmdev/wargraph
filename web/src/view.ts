@@ -3,7 +3,7 @@ import { DRAFT_ORDER, stepAt, type Action, type Kind, type Side } from "./fearle
 import type { Team } from "./history.ts";
 import { score, sideTeam, type SeriesState } from "./scenario.ts";
 import type { OwnTeams } from "./own.ts";
-import { comfortToday, evaluateLine, hasPool, knownLeft, openRoom, type LineEval, type PoolColumn, type Room, type World } from "./warroom.ts";
+import { comfortToday, evaluateLine, hasPool, knownLeft, leftLabel, openRoom, type LineEval, type PoolColumn, type Room, type World } from "./warroom.ts";
 
 export interface Step {
   index: number;
@@ -31,6 +31,7 @@ export interface DeskView {
   editable: boolean;
   assignable: boolean;
   canReopen: boolean;
+  canMove: boolean;
   pinBlocked: string | null;
   target: Role | null;
   notice: Notice | null;
@@ -44,6 +45,7 @@ export type Example = "showcase" | "synthetic";
 export interface DeskActions {
   play(champion: string, role?: Role): void;
   target(role: Role | null): void;
+  move(index: number, role: Role): void;
   undo(): void;
   reopen(): void;
   autoDraft(): void;
@@ -115,6 +117,7 @@ export function buildView(world: World, input: ViewInput): DeskView {
     shared: input.shared,
     editable,
     assignable: editable && room.game.actions.length === 0 && series.pinnedLines.length === 0,
+    canMove: editable && input.line === null,
     canReopen: !input.shared && last !== undefined && !last.picksOnly &&
       (!series.game || past === last || (!review && input.line === null && series.game.actions.length === 0)),
     pinBlocked: review ? null : pinBlocked(series),
@@ -136,8 +139,8 @@ export const seriesStatus = (series: SeriesState) => `${series.game ? `Game ${se
 function nextGame(room: Room, next: PoolColumn): string {
   const us = knownLeft(room, next, "us");
   const them = knownLeft(room, next, "them");
-  if (us !== null && them !== null) return `${us} vs ${them}`;
-  return us === null ? `opponent ${them} left` : `${us} left`;
+  const count = us === null ? `opponent ${them}` : them === null ? us : `${us} vs ${them}`;
+  return `${count} ${leftLabel(next)}`;
 }
 
 export function resultLine(view: DeskView): string {
@@ -146,6 +149,6 @@ export function resultLine(view: DeskView): string {
   const { comfort, picks } = comfortToday(room, current, "us");
   const next = current.pools.next;
   const now = view.review ? `Game ${room.game.number}` : "Today";
-  const ahead = next ? `Next game: ${nextGame(room, next)}` : "Last game";
+  const ahead = next ? `G${next.game}${next.conditional ? " if needed" : ""}: ${nextGame(room, next)}` : "Last game";
   return [picks ? `${now}: ${comfort}/${picks} comfort` : "", ahead].filter(Boolean).join(" · ");
 }

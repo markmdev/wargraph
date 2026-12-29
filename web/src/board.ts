@@ -5,7 +5,7 @@ import { face } from "./faces.ts";
 import { teamLabel } from "./names.ts";
 import { openPool, renderPool } from "./pool.ts";
 import { sideTeam } from "./scenario.ts";
-import { glyph } from "./svg.ts";
+import { ICON, lane } from "./svg.ts";
 import { seriesStatus, sideLabel, stepLabel, type DeskActions, type DeskView } from "./view.ts";
 import { offComfort } from "./warroom.ts";
 
@@ -81,15 +81,18 @@ function sideColumn(view: DeskView, side: Side): string {
   const slots = ROLES.map((role) => {
     const at = picks.findIndex(({ a }) => a.role === role);
     const lit = step?.kind === "pick" && step.side === side && step.role === role;
-    const tag = `<span class="slot-role">${glyph(role, 12)}<i>${ROLE_LABEL[role]}</i></span>`;
+    const tag = `<span class="slot-role">${lane(role)}</span>`;
     const pick = picks[at];
     const isSet = pick !== undefined && pick.i < set;
     const thin = isSet ? offComfort(room, pick.a) : null;
-    const status = isSet ? (room.picksOnly ? "" : `Pick ${at + 1}`) : lit ? "Picking now" : pick ? "Projected" : "";
+    const status = isSet ? (room.picksOnly ? "" : `Pick ${at + 1}${view.canMove ? ICON.swap : ""}`) : lit ? "Picking now" : pick ? "Projected" : "";
     const name = pick ? esc(pick.a.champion) : "Open";
     const body = `${tag}${pick ? face(pick.a.champion, 38) : NO_FACE}<span class="slot-main"><b class="nm">${name}</b><small>${thin ? `<span class="when">${status}</span>` : status}${thin ? `<em class="thin">${esc(thin)}</em>` : ""}</small></span>`;
     const label = pick ? `Pick ${ROLE_LABEL[role]} now, projected ${name}` : `Pick ${ROLE_LABEL[role]} now`;
-    return `<li class="slot ${isSet ? "set" : "ghost"}${pick ? "" : " empty"}${lit ? " lit" : ""}"${pick ? ` data-step="${pick.i}"` : ""}>${picking && !isSet ? `<button type="button" data-target="${role}" aria-label="${label}">${body}</button>` : `<div>${body}</div>`}</li>`;
+    const content = isSet && view.canMove
+      ? `<button type="button" data-move="${pick.i}" aria-label="Move ${name} from ${ROLE_LABEL[role]}" title="Move or swap ${name}">${body}</button>`
+      : picking && !isSet ? `<button type="button" data-target="${role}" aria-label="${label}">${body}</button>` : `<div>${body}</div>`;
+    return `<li class="slot ${isSet ? "set" : "ghost"}${pick ? "" : " empty"}${lit ? " lit" : ""}"${pick ? ` data-step="${pick.i}"` : ""}>${content}</li>`;
   }).join("");
   const yours = sideTeam(room.game, side).id === room.series.teamA;
   return `<div class="side ${side}${yours ? " yours" : ""}">${bans(view, side)}<ol class="slots" aria-label="${sideLabel(side)} picks">${slots}</ol></div>`;
@@ -134,11 +137,41 @@ export function renderBoard(view: DeskView) {
   renderPool(view);
 }
 
-export function mountBoard(actions: DeskActions) {
+export function openMove(view: DeskView, index: number) {
+  const dialog = $<HTMLDialogElement>("dialog.move-pick");
+  const { actions: picks } = view.current;
+  const from = picks[index];
+  if (!view.canMove || from?.kind !== "pick") return;
+  dialog.dataset.index = String(index);
+  const choices = ROLES.filter((role) => role !== from.role).map((role) => {
+    const other = picks.find((a) => a.side === from.side && a.role === role);
+    const label = other ? `${face(other.champion, 30)} Swap with ${esc(other.champion)}` : "Open";
+    return `<button type="button" data-to="${role}">${lane(role)}<span>${label}</span></button>`;
+  });
+  dialog.innerHTML = `<header>${face(from.champion, 36)}<h2 id="move-title">Move ${esc(from.champion)}</h2><button type="button" class="icon-btn" data-action="cancel-move" aria-label="Close">${ICON.close}</button></header>${choices.join("")}`;
+  dialog.showModal();
+}
+
+export function mountBoard(actions: DeskActions, read: () => DeskView) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "move-pick";
+  dialog.setAttribute("aria-labelledby", "move-title");
+  $("#app").append(dialog);
+  dialog.addEventListener("click", (ev) => {
+    const el = ev.target as HTMLElement;
+    const role = el.closest<HTMLButtonElement>("button[data-to]")?.dataset.to as Role | undefined;
+    if (role) actions.move(Number(dialog.dataset.index), role);
+    if (role || el === dialog || el.closest("[data-action=cancel-move]")) {
+      dialog.close();
+      if (role) $<HTMLElement>(`[data-move="${dialog.dataset.index}"]`).focus({ preventScroll: true });
+    }
+  });
   $(".table").addEventListener("click", (ev) => {
     const el = ev.target as HTMLElement;
     const game = el.closest<HTMLElement>(".stephead [data-game]")?.dataset.game;
     if (game) return actions.openGame(Number(game));
+    const index = el.closest<HTMLElement>("[data-move]")?.dataset.move;
+    if (index) return openMove(read(), Number(index));
     const target = el.closest<HTMLElement>("[data-target]")?.dataset.target as Role | undefined;
     if (target) {
       actions.target(target);

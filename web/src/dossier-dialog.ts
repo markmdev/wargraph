@@ -22,10 +22,6 @@ export function openDossier(view: DeskView) {
   dialog().showModal();
 }
 
-export function closeDossier() {
-  if (dialog().open) dialog().close();
-}
-
 export function mountDossier(view: () => DeskView, exported: (ms: number) => void) {
   $("#app").insertAdjacentHTML(
     "beforeend",

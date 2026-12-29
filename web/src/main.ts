@@ -6,21 +6,21 @@ import "./setup.css";
 import "./sheet.css";
 import "./evidence.css";
 import "./dossier.css";
-import { mountBoard, renderBoard } from "./board.ts";
+import { mountBoard, openMove, renderBoard } from "./board.ts";
 import type { Role } from "./champions.ts";
 import { mountCost, renderCost } from "./cost.ts";
 import { $ } from "./dom.ts";
-import { closeDossier, mountDossier, openDossier } from "./dossier-dialog.ts";
+import { mountDossier, openDossier } from "./dossier-dialog.ts";
 import { closeEvidence, evidenceSection, isSection, mountEvidence, openEvidence, renderEvidence } from "./evidence.ts";
 import { DRAFT_ORDER, other } from "./fearless.ts";
 import { watchPortraits } from "./faces.ts";
 import { decodeLink, encodeLink, type Link } from "./link.ts";
 import { editOwnTeams } from "./own.ts";
-import { mountPool, resetPoolFilter } from "./pool.ts";
+import { mountPool, openPool, resetPoolFilter } from "./pool.ts";
 import { installProbe, type ProbeState } from "./probe.ts";
-import { applyAction, autoDraftRemaining, lineLetter, lockGame, pinLine, reopenGame, restoreLine, setAssignment, STARTER_SERIES, undoAction, type SeriesState } from "./series.ts";
+import { applyAction, autoDraftRemaining, lineLetter, lockGame, movePick, pinLine, reopenGame, restoreLine, setAssignment, STARTER_SERIES, undoAction, type SeriesState } from "./series.ts";
 import { seriesTeamName, sideTeam } from "./scenario.ts";
-import { guardStore, openSession, resetSession, restoreSession, saveSession, type Session, type StorageFailure } from "./session.ts";
+import { guardStore, openSession, resetSession, restoreBrowserSession, saveSession, type Session, type StorageFailure } from "./session.ts";
 import { mountSetup, openSetup } from "./setup.ts";
 import { SHOWCASE_SERIES } from "./showcase.ts";
 import { mountShell, renderShell, type Setup } from "./shell.ts";
@@ -28,14 +28,14 @@ import { buildView, sideLabel, stepLabel, type DeskActions, type DeskView, type 
 import { buildWorld, comfortToday, knownLeft, lineText } from "./warroom.ts";
 
 const UNSAVED: Record<StorageFailure, string> = {
-  full: "Not saved · this tab's storage is full",
-  blocked: "Not saved · tab storage is blocked",
+  full: "Not saved · browser storage is full",
+  blocked: "Not saved · browser storage is blocked",
 };
-const RESET_REFUSED = "Couldn't clear tab storage. A saved draft may return on reload.";
+const RESET_REFUSED = "Couldn't clear browser storage. A saved draft may return on reload.";
 
 const world = buildWorld();
-const store = guardStore(() => window.sessionStorage);
-const own = restoreSession(store);
+const store = guardStore(() => window.localStorage);
+const own = restoreBrowserSession(store, guardStore(() => window.sessionStorage));
 let session = own;
 const ui = { game: null as number | null, target: null as Role | null, notice: null as Notice | null, broken: null as string | null };
 let replaced: { session: Session; said: string } | null = null;
@@ -45,7 +45,11 @@ const info = (text: string): Notice => ({ text, tone: "info" });
 const warn = (text: string): Notice => ({ text, tone: "warn" });
 const offerUndo = (): Notice | null => (replaced ? { text: replaced.said, tone: "info", undo: true } : null);
 const versus = (series: SeriesState) => `${seriesTeamName(series, series.teamA)} vs ${seriesTeamName(series, series.teamB)}`;
-const readLink = () => (window.location.hash ? decodeLink(window.location.hash) : null);
+const readLink = () => {
+  const { hash } = window.location;
+  if (!hash) return null;
+  return decodeLink(hash === "#synthetic" ? encodeLink(STARTER_SERIES) : hash);
+};
 const linkTo = (section: string | null = evidenceSection()) => encodeLink(session.series, { line: session.line, game: ui.game, section });
 
 function persist() {
@@ -67,8 +71,10 @@ function applyLink(link: Link | null): string | null {
 
 function writeLink(section: string | null) {
   const hash = section || shared() ? linkTo(section) : "";
-  if (hash === window.location.hash) return;
-  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
+  const old: DeskEntry | null = window.history.state;
+  if (old?.desk && old.shared === shared() && old.game === ui.game && hash === window.location.hash) return;
+  const state: DeskEntry = { ...old, desk: true, shared: shared(), game: ui.game };
+  window.history.replaceState(state, "", `${window.location.pathname}${window.location.search}${hash}`);
 }
 
 function look(): DeskView {
@@ -84,8 +90,20 @@ function look(): DeskView {
   });
 }
 
+interface DeskEntry {
+  desk: true;
+  shared: boolean;
+  game: number | null;
+  panel?: string;
+  index?: string;
+  editing?: string;
+  review?: boolean;
+}
+
 const opening = readLink();
-const openingRefused = applyLink(opening);
+const entry: DeskEntry | null = window.history.state;
+const openingRefused = applyLink(entry?.desk && !entry.shared ? null : opening);
+if (entry?.desk && !entry.shared) ui.game = entry.game;
 ui.broken = openingRefused;
 let view = look();
 
@@ -119,8 +137,8 @@ installProbe(probeState);
 function refresh() {
   view = look();
   renderShell(view);
-  renderBoard(view);
   renderCost(view);
+  renderBoard(view);
   renderEvidence(view);
   document.documentElement.dataset.boardLine = view.current.letter ?? "draft";
   document.documentElement.dataset.boardGame = String(view.room.game.number);
@@ -160,6 +178,11 @@ const actions: DeskActions = {
     const picked = view.step.kind === "pick" ? (ui.target ?? role ?? undefined) : undefined;
     resetPoolFilter();
     commit(applyAction(drafting(), champion, picked), own.line ? info(`Continuing from line ${own.line}`) : null);
+  },
+  move(index, role) {
+    if (!view.canMove || view.current.actions[index]?.kind !== "pick") return;
+    resetPoolFilter();
+    commit(movePick(own.series, index, role));
   },
   target(role) {
     if (!view.editable) return;
@@ -208,8 +231,11 @@ const actions: DeskActions = {
     commit(lockGame(drafting(), winnerTeamId), { text: `Game ${number} locked · ${seriesTeamName(own.series, winnerTeamId)} won`, tone: "locked" });
   },
   openGame(number) {
-    const live = session.series.game?.number ?? null;
-    ui.game = number === live ? null : number;
+    const live = session.series.game?.number ?? session.series.finishedGames.at(-1)?.number;
+    const past = number === live ? null : number;
+    if (past !== null && ui.game === null) window.history.pushState({ ...window.history.state, review: true }, "");
+    if (past === null && window.history.state?.review) dismiss();
+    ui.game = past;
     ui.target = null;
     ui.notice = shared() ? null : offerUndo();
     refresh();
@@ -296,22 +322,61 @@ const app = $<HTMLElement>("#app");
 
 mountShell(app, actions, setup);
 mountPool(actions);
-mountBoard(actions);
+mountBoard(actions, () => view);
 mountCost(actions, setup);
 mountSetup(actions);
 watchPortraits(app);
 mountEvidence(actions, () => writeLink(null));
 mountDossier(() => view, () => {});
 
-window.addEventListener("hashchange", () => {
-  const link = readLink();
-  const refused = applyLink(link);
-  closeDossier();
-  ui.target = null;
-  ui.notice = null;
-  ui.broken = refused;
-  refresh();
-  landLink(link, refused !== null);
+let navigating = false;
+let dismissed = false;
+function dismiss() {
+  dismissed = true;
+  window.history.back();
+}
+
+window.addEventListener("beforetoggle", (event) => {
+  const panel = event.target;
+  if (navigating || !(panel instanceof HTMLDialogElement)) return;
+  if (event.newState === "open") {
+    const { editing, index } = panel.dataset;
+    window.history.pushState({ ...window.history.state, panel: panel.classList[0], editing, index }, "");
+  } else if (window.history.state?.panel) dismiss();
+}, true);
+
+function restorePanel(state: DeskEntry, link: Link | null) {
+  if (state.panel === "setup") openSetup(view, state.editing === "true");
+  if (state.panel === "move-pick") openMove(view, Number(state.index));
+  if (state.panel === "pool-sheet" && view.editable && view.step) openPool(view.target);
+  if (state.panel === "dossier") openDossier(view);
+  if (state.panel === "why") landLink(link, false);
+}
+
+window.addEventListener("popstate", (event) => {
+  const { state } = event;
+  if (dismissed) {
+    dismissed = false;
+    writeLink(evidenceSection());
+    return;
+  }
+  navigating = true;
+  try {
+    const panel = $<HTMLDialogElement>("dialog[open]");
+    if (panel) panel.close();
+    const link = readLink();
+    if (!state?.desk || state.shared || shared()) {
+      ui.broken = applyLink(link);
+      ui.notice = null;
+    }
+    if (state?.desk) ui.game = state.game;
+    ui.target = null;
+    refresh();
+    if (state?.panel) restorePanel(state, link);
+    else if (!state?.desk) landLink(link, ui.broken !== null);
+  } finally {
+    navigating = false;
+  }
 });
 
 window.addEventListener("keydown", (ev) => {
@@ -326,5 +391,9 @@ window.addEventListener("keydown", (ev) => {
 });
 
 refresh();
-landLink(opening, openingRefused !== null);
+if (entry?.panel) {
+  navigating = true;
+  restorePanel(entry, opening);
+  navigating = false;
+} else landLink(opening, openingRefused !== null);
 document.documentElement.dataset.ready = "true";
