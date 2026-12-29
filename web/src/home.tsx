@@ -501,7 +501,7 @@ function Pricing() {
                 <>
                   <span className="text-base font-medium tracking-normal"> during early access</span>
                   <span className="mt-1 block text-base font-normal tracking-normal text-muted-foreground">
-                    $49 per team per month afterwards
+                    No checkout or payment required
                   </span>
                 </>
               )}

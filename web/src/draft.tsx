@@ -757,23 +757,14 @@ export function Draft({
                   <div className="mb-1 text-xs text-muted-foreground">
                     {last || step.kind === "ban" ? "Left for this draft" : "After this pick"}
                   </div>
-                  {s.teams.map((t, i) => {
-                    const losses =
-                      step.kind === "ban" && !last
-                        ? t.players.flatMap((p, r) => {
-                            const left = regulars(p).filter((c) => !locked.some((a) => a.champion === c));
-                            return left.includes(focus.name) ? [{ left: left.length, role: ROLES[r] }] : [];
-                          })
-                        : focus.losses[i];
-                    return (
-                      <div key={i} className="flex items-center justify-between gap-3">
-                        <span>{t.name}</span>
-                        <span className={i ? "text-rival" : "text-ally"}>
-                          <Losses losses={losses} />
-                        </span>
-                      </div>
-                    );
-                  })}
+                  {s.teams.map((t, i) => (
+                    <div key={i} className="flex items-center justify-between gap-3">
+                      <span>{t.name}</span>
+                      <span className={i ? "text-rival" : "text-ally"}>
+                        <Losses losses={focus.losses[i]} />
+                      </span>
+                    </div>
+                  ))}
                 </div>
                 {keep && <div className="text-xs text-orange-200">Kept for Game {keep.game}</div>}
               </div>

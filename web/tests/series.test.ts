@@ -181,3 +181,12 @@ test("an unused keep expires after a win, while a pick remains unavailable to bo
     assert.throws(() => setKeep(saved, { game: 4, role: "MID", champion: used }));
   }
 });
+test("ban turns count current-game bans in option losses, while pick turns keep them for next game", () => {
+  const s = make();
+  s.teams[1].players[0].regulars = ["Vi", "Gnar"];
+  play(s, "Vi");
+  assert.deepEqual(options(s).find((c) => c.name === "Gnar")?.losses[1], [{ role: "TOP", left: 1 }]);
+  for (const c of champions.filter((n) => n !== "Vi" && n !== "Gnar").slice(0, 5)) play(s, c);
+  assert.equal(turn(current(s))?.kind, "pick");
+  assert.deepEqual(options(s).find((c) => c.name === "Gnar")?.losses[1], [{ role: "TOP", left: 2 }]);
+});
