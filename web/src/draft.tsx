@@ -150,6 +150,7 @@ export function Draft({
   data,
   lib,
   replaying,
+  showResult,
   advance,
 }: {
   s: Series;
@@ -158,6 +159,7 @@ export function Draft({
   data: Scout;
   lib: Library;
   replaying: boolean;
+  showResult: () => void;
   advance: (game: number, step: number) => void;
 }) {
   const g = current(s),
@@ -236,7 +238,7 @@ export function Draft({
   }
   return (
     <div class="stack">
-      {replaying && (
+      {replaying && !done(s) && (
         <div class="replayBar between wrapRow">
           <div class="row">
             <Play />
@@ -273,7 +275,7 @@ export function Draft({
             <button
               class="primary"
               data-op="next"
-              onClick={() => (g.number < s.best ? move(g.number + 1, 0) : edit((t) => finish(t, record.winner!)))}
+              onClick={() => (g.number < s.best ? move(g.number + 1, 0) : showResult())}
             >
               {g.number < s.best ? "Next game" : "Show result"}
               <ChevronRight />

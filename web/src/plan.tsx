@@ -9,6 +9,7 @@ import {
   done,
   excludedFor,
   regulars,
+  remaining,
   reopen,
   score,
   setKeep,
@@ -80,7 +81,7 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
               <h3>Game {n}</h3>
               {ROLES.map((role) => {
                 const picked = game?.actions.find((a) => a.side === sideOf(game, 0) && a.role === role);
-                const k = s.keeps.find((k) => k.game === n && k.role === role);
+                const k = closed ? undefined : s.keeps.find((k) => k.game === n && k.role === role);
                 const name = picked?.champion ?? k?.champion;
                 const conflict = k && conflicts(s, k);
                 return (
@@ -147,6 +148,7 @@ export function Plan({ s, edit, draft }: { s: Series; edit: Edit; draft: () => v
         })}
       </div>
       {s.keeps.map((k) => {
+        if (s.games[k.game - 1]?.winner) return null;
         const conflict = conflicts(s, k);
         return conflict ? (
           <div class="warning between wrapRow" role="alert">
@@ -241,6 +243,69 @@ export function Totals({ s, g = current(s), includeBans = true }: { s: Series; g
     </table>
   );
 }
+function BriefPools({ s }: { s: Series }) {
+  const pools = remaining(s, excludedFor(s));
+  return (
+    <table class="briefPools">
+      <thead>
+        <tr>
+          <th>Regulars left</th>
+          {s.teams.map((t) => (
+            <th scope="col">{t.name}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {ROLES.map((role, r) => (
+          <tr key={role}>
+            <th scope="row">{ROLE_LABEL[role]}</th>
+            {pools.map((team) => {
+              const names = team[r];
+              return (
+                <td>
+                  {names === null ? (
+                    "Unknown"
+                  ) : (
+                    <>
+                      <b>{names.length}</b>
+                      {names.join(", ")}
+                    </>
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+function BriefPicks({ s, game, actions }: { s: Series; game: Game; actions: Game["actions"] }) {
+  return (
+    <>
+      {s.teams.map((team, t) => {
+        const picks = picksOf(actions, sideOf(game, t));
+        return (
+          <div class="briefPicks" key={t}>
+            <b>{team.name}</b>
+            {picks.length
+              ? ROLES.map((role) => {
+                  const pick = picks.find((a) => a.role === role);
+                  return (
+                    pick && (
+                      <span key={role}>
+                        <small>{ROLE_LABEL[role]}</small> {pick.champion}
+                      </span>
+                    )
+                  );
+                })
+              : "—"}
+          </div>
+        );
+      })}
+    </>
+  );
+}
 export function Brief({ s, share }: { s: Series; share: () => void }) {
   const g = current(s);
   return (
@@ -255,7 +320,7 @@ export function Brief({ s, share }: { s: Series; share: () => void }) {
           </button>
         </div>
       </div>
-      <article class="brief">
+      <article class={"brief" + (g.drafts.length >= 3 ? " dense" : "")}>
         <div class="between">
           <b>WARGRAPH</b>
           <span>
@@ -265,14 +330,14 @@ export function Brief({ s, share }: { s: Series; share: () => void }) {
         <h2>
           {s.teams[0].name} vs {s.teams[1].name}
         </h2>
-        <Totals s={s} />
+        <BriefPools s={s} />
         <h3>Series plan</h3>
         {s.notes.map((note, i) => {
           const game = s.games[i];
           if (done(s) && !game) return null;
           const kept = s.keeps
-            .filter((k) => k.game === i + 1)
-            .map((k) => k.champion + (conflicts(s, k) ? " (used)" : ""))
+            .filter((k) => !game?.winner && k.game === i + 1)
+            .map((k) => ROLE_LABEL[k.role] + " " + k.champion + (conflicts(s, k) ? " (used)" : ""))
             .join(", ");
           return (
             <div class="briefLine">
@@ -282,16 +347,7 @@ export function Brief({ s, share }: { s: Series; share: () => void }) {
               </b>
               <div>
                 {kept && <strong>Keep {kept}</strong>}
-                {game &&
-                  game.actions.length > 0 &&
-                  s.teams.map((team, t) => (
-                    <div>
-                      {team.name} —{" "}
-                      {picksOf(game.actions, sideOf(game, t))
-                        .map((a) => a.champion)
-                        .join(", ") || "—"}
-                    </div>
-                  ))}
+                {game && game.actions.length > 0 && <BriefPicks s={s} game={game} actions={game.actions} />}
                 {note && <p>{note}</p>}
               </div>
             </div>
@@ -304,14 +360,7 @@ export function Brief({ s, share }: { s: Series; share: () => void }) {
               <div class="briefLine">
                 <b>Draft {String.fromCharCode(65 + i)}</b>
                 <div>
-                  {s.teams.map((team, t) => (
-                    <div>
-                      {team.name} —{" "}
-                      {picksOf(d, sideOf(g, t))
-                        .map((a) => a.champion)
-                        .join(", ") || "—"}
-                    </div>
-                  ))}
+                  <BriefPicks s={s} game={g} actions={d} />
                 </div>
               </div>
             ))}

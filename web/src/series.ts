@@ -25,7 +25,7 @@ const seat = z.union([z.literal(0), z.literal(1)]);
 const role = z.enum(ROLES);
 const label = z.string().trim().min(1).max(48);
 const player = z.object({ name: z.string().max(48), regulars: names, added: names, removed: names });
-const team = z.object({ name: label, players: z.array(player).length(5) });
+export const teamSchema = z.object({ name: label, players: z.array(player).length(5) });
 const actions = z
   .array(z.object({ kind: z.enum(["ban", "pick"]), side, champion, role: role.optional() }))
   .max(DRAFT_ORDER.length);
@@ -44,7 +44,7 @@ const game = z.object({
 const keep = z.object({ champion, role, game: z.int().min(1).max(5) });
 const schema = z.object({
   title: z.string().max(60),
-  teams: z.array(team).length(2),
+  teams: z.array(teamSchema).length(2),
   best: z.union([z.literal(3), z.literal(5)]),
   games: z.array(game).min(1).max(5),
   keeps: z.array(keep).max(25),
@@ -55,7 +55,7 @@ const schema = z.object({
     .optional(),
 });
 export type Series = z.infer<typeof schema>;
-export type Team = z.infer<typeof team>;
+export type Team = z.infer<typeof teamSchema>;
 export type Player = z.infer<typeof player>;
 export type Game = z.infer<typeof game>;
 export type Keep = z.infer<typeof keep>;
@@ -172,8 +172,9 @@ export function setKeep(s: Series, value: Keep) {
   if (excludedFor(s, current(s), value.game === current(s).number).has(value.champion))
     throw Error(value.champion + " is unavailable");
   const duplicate = s.keeps.find((k) => k.champion === value.champion);
-  if (duplicate) throw Error(value.champion + " is already planned for Game " + duplicate.game);
-  s.keeps = s.keeps.filter((k) => k.game !== value.game || k.role !== value.role);
+  if (duplicate && !s.games[duplicate.game - 1]?.winner)
+    throw Error(value.champion + " is already planned for Game " + duplicate.game);
+  s.keeps = s.keeps.filter((k) => k !== duplicate && (k.game !== value.game || k.role !== value.role));
   s.keeps.push(value);
 }
 export function conflicts(s: Series, k: Keep) {

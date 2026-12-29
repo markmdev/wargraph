@@ -19,11 +19,11 @@ The screenshots and walkthrough below use this branch. The hosted version change
 
 | | |
 |---|---|
-| [![Player pools](docs/screens/pools.png)](docs/screens/pools.png) | **Scout the opponent.** Inspect picks, bans, player histories and last-played dates. Swap a player or paste scrim knowledge, one row per role. |
+| [![Player pools](docs/screens/pools.png)](docs/screens/pools.png) | **Scout the opponent.** Search by team tag, team or player. Inspect picks, bans, player histories and last-played dates. Swap a player or paste scrim knowledge, one row per role. |
 | [![Five games of picks and remaining options](docs/screens/plan.png)](docs/screens/plan.png) | **Plan the series.** Keep champions for later games, enter an ongoing series or reopen an earlier draft. Both teams’ picks carry forward. |
 | [![Preview a pick](docs/screens/draft-cost.png)](docs/screens/draft-cost.png) | **Compare open champions.** Sort by cost to them, cost to you or appearances. Preview on hover or tap, then confirm. |
 | [![Saved drafts alongside the current draft](docs/screens/compare.png)](docs/screens/compare.png) | **Test alternatives.** Save a draft, undo a move and compare the resulting pools. Swapping a saved draft with the current one preserves both. |
-| [![Printable match brief](docs/screens/brief.png)](docs/screens/brief.png) | **Hand off a match brief.** Print one A4 page with picks by game, remaining regulars, keeps, current draft alternatives and notes. |
+| [![Printable match brief](docs/screens/brief.png)](docs/screens/brief.png) | **Hand off a match brief.** Print one A4 page with each pick’s role, the names of the regulars still open for both teams, keeps, current draft alternatives and notes. |
 | [![Copy a series link](docs/screens/sharing.png)](docs/screens/sharing.png) | **Share a copy or work together.** Keep multiple series on one device, send a snapshot or publish to a link-accessible Team Space. Anyone holding the space link can view, update and remove shared series. |
 
 ### Two coaching questions
@@ -105,14 +105,14 @@ flowchart LR
 | [Library](web/src/library.ts) | The build reads three attributed snapshots. Browsers request a static file from this origin and never query Leaguepedia. |
 | [Draft and series](web/src/series.ts) | The same legality rules validate interactive play, previous games and imported drafts. The browser computes previews and scores. |
 | [Snapshots](web/src/links.ts) | A compressed series travels in the URL fragment. Browsers omit that fragment from server requests. A checksum catches accidental damage. A link is readable by its holder and is not encrypted. Original coach-created series links still import. |
-| [Team Spaces](worker/space.js) | The separate space link contains an edit capability. The app supplies it in a same-origin request header. Each space has its own SQLite-backed Durable Object. Publish and refresh are explicit. A stale revision gets HTTP 409, leaving the local copy intact. |
+| [Team Spaces](worker/space.js) | The separate space link contains an edit capability. The app supplies it in a same-origin request header. Each space has its own SQLite-backed Durable Object. Publish and refresh are explicit. A stale revision gets HTTP 409, leaving the local copy intact. HTTP 410 means a teammate removed that series. The local plan becomes an independent copy. |
 | [Judge Worker](worker/index.js) | Auth precedes reads of private KV. Responses are private and non-cacheable. The renderer belongs to the Worker. Public assets have no scorecard. |
 
 ### Scope and limits
 
-The library covers 283 official games, 12 teams and 69 player labels from the 2026 LCS calendar, including promotion. New series start from each team’s latest recorded lineup. Rosters change. The data omits scrims and solo queue. Among Game 3–5 picks by players with at least 15 prior games, 111 of 547 were champions they hadn’t played earlier in the snapshot, counting by player across roles before that date. Small samples and fresh picks matter. WARGRAPH does not predict winners. No professional team has validated it.
+The library covers 283 official games, 12 teams and 69 player labels from the 2026 LCS calendar, including promotion. New series use the latest recorded lineups unless you’ve saved changes to My team on this device. Existing series keep their own rosters. Rosters change. The data omits scrims and solo queue. Among Game 3–5 picks by players with at least 15 prior games, 111 of 547 were champions they hadn’t played earlier in the snapshot, counting by player across roles before that date. Small samples and fresh picks matter. WARGRAPH does not predict winners. No professional team has validated it.
 
-Solo series use browser storage subject to available space. Save a snapshot before clearing browser data. Team links confer edit access to everyone holding them. There are no individual accounts, live co-edit cursors or automatic merges. Early access takes no payments.
+Solo series use browser storage subject to available space. Save a snapshot before clearing browser data. The device remembers joined spaces. A shared series stays linked to its original space when you switch teams. Team links confer edit access to everyone holding them. There are no individual accounts, live co-edit cursors or automatic merges. Early access takes no payments.
 
 ## Run it
 
@@ -137,7 +137,7 @@ npm --prefix web run verify
 uv --directory engine run --frozen pytest -q
 ```
 
-[CI](.github/workflows/test.yml) runs the same suites. The local run passed 12 web unit tests, 15 Worker tests, 14 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
+[CI](.github/workflows/test.yml) runs the same suites. The local run passed 13 web unit tests, 15 Worker tests, 26 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
 
 ## Data and licenses
 

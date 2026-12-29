@@ -81,7 +81,21 @@ const date = featured[0].DateTime.slice(0, 10);
 const starters = names.map((t) =>
   ROLES.map((r) => clean(byGame[featured[0].GameId].find((p) => p.Team === t && p.Role === ROLE_LABEL[r]).Player)),
 );
-const library = { records, featured: { replay, date, names, starters } };
+const tags = {
+  Cloud9: "C9",
+  "Team Liquid": "TL",
+  Sentinels: "SEN",
+  Disguised: "DSG",
+  "Shopify Rebellion": "SR",
+  FlyQuest: "FLY",
+  Dignitas: "DIG",
+  LYON: "LYON",
+  "Zeu5 Esports": "Z5",
+  "Maryville University": "MU",
+  Fuego: "FUE",
+  "Cupid Esports": "CPD",
+};
+const library = { records, tags, featured: { replay, date, names, starters } };
 writeFileSync(new URL("../public/library.json", import.meta.url), JSON.stringify(library));
 console.log(
   records.length + " games,",

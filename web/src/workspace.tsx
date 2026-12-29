@@ -14,14 +14,35 @@ import {
   Upload,
 } from "lucide-preact";
 import { library, replay, scout, type Library } from "./library.ts";
-import { current, done, newSeries, score, type Edit, type Series, type View } from "./series.ts";
+import {
+  current,
+  done,
+  finish,
+  newSeries,
+  score,
+  type Edit,
+  type Series,
+  type View,
+  type Team,
+} from "./series.ts";
 import { decode, encode } from "./links.ts";
-import { item, remove, restore, write, type Saved } from "./storage.ts";
+import {
+  item,
+  remove,
+  restore,
+  write,
+  remember,
+  forget,
+  saveTeam,
+  type Membership,
+  type Remote,
+  type Saved,
+} from "./storage.ts";
 import { Brand, Failure, Footer, LinkBox, Modal, root } from "./ui.tsx";
 import { Setup, Teams } from "./teams.tsx";
 import { Plan, Brief } from "./plan.tsx";
 import { Draft } from "./draft.tsx";
-import { Conflict, connect, publish, SpaceDialog, type Space, type Shared } from "./spaces.tsx";
+import { Conflict, Removed, connect, publish, loadShared, SpaceDialog } from "./spaces.tsx";
 import "./workspace.css";
 
 const label = (s: Series) => s.title || s.teams.map((t) => t.name).join(" vs ");
@@ -31,7 +52,10 @@ const params = new URLSearchParams(location.search);
 function start(lib: Library) {
   const loaded = restore();
   const data = scout(lib);
-  const fresh = () => newSeries(data.team(lib.featured.names[0]), data.team(lib.featured.names[1]), 5);
+  const fresh = (team: Team = loaded.team ?? data.team(lib.featured.names[0])) => {
+    const opponent = lib.featured.names.find((n) => n.toLowerCase() !== team.name.toLowerCase())!;
+    return newSeries(team, data.team(opponent), 5);
+  };
   const n = Number(params.get("replay"));
   if (location.hash.startsWith("#series=")) {
     try {
@@ -45,7 +69,6 @@ function start(lib: Library) {
     return { ...loaded, fresh, mode: "replay", s: replay(lib, n, n === 5 ? 2 : 0) };
   return { ...loaded, fresh, mode: loaded.list.length ? "list" : "new", s: fresh() };
 }
-const spaceKey = "wargraph.space";
 function Workspace({ lib }: { lib: Library }) {
   const [initial] = useState(() => start(lib));
   const [mode, show] = useState(initial.mode),
@@ -60,10 +83,13 @@ function Workspace({ lib }: { lib: Library }) {
   const [warning, warn] = useState(initial.warning),
     [share, link] = useState<Series | null>(null);
   const [last, deleted] = useState<Saved | null>(null);
-  const [space, join] = useState<Space | null>(null),
-    [spaces, dialog] = useState(params.get("space") === "new");
-  const [shared, revision] = useState<Shared | undefined>(undefined),
-    [sync, status] = useState("");
+  const [roster, setRoster] = useState(initial.team);
+  const [rooms, join] = useState<Membership[]>(initial.rooms);
+  const [spaces, dialog] = useState(params.get("space") === "new");
+  const [sync, status] = useState("");
+  const space = rooms[0];
+  const shared = saved.find((entry) => entry.id === id)?.remote;
+  const destination = shared ? rooms.find((r) => r.id === shared.space) : space;
   const [conflict, stale] = useState(false);
   const [busy, wait] = useState(false),
     [lost, failed] = useState(false);
@@ -74,41 +100,41 @@ function Workspace({ lib }: { lib: Library }) {
   function clean() {
     if (location.hash || location.search) history.replaceState(null, "", "/draft");
   }
-  function useSpace(space: Space | null) {
-    join(space);
-    if (!space || !shared) {
-      revision(undefined);
-      status("");
-      stale(false);
+  function selectSpace(room: Membership) {
+    if (!remember(room)) warn("Your browser couldn’t remember this space. Copy its link before you leave.");
+    join((prev) => [room, ...prev.filter((r) => r.id !== room.id)]);
+  }
+  function leaveSpace(room: Membership) {
+    if (!forget(room.id)) {
+      warn("Couldn’t remove the team link from this device.");
+      return;
     }
-    try {
-      if (space) localStorage.setItem(spaceKey, space.secret);
-      else localStorage.removeItem(spaceKey);
-    } catch (error) {
-      if (!(error instanceof DOMException)) throw error;
-      warn("Save the team link before you leave this page.");
-    }
+    join((prev) => prev.filter((r) => r.id !== room.id));
+    dialog(false);
+    clean();
   }
   useEffect(() => {
-    const open = location.hash.startsWith("#space=");
-    let secret = location.hash.slice(7);
-    if (!open)
-      try {
-        secret = localStorage.getItem(spaceKey) ?? "";
-      } catch (error) {
-        if (!(error instanceof DOMException)) throw error;
-        return;
+    const invite = location.hash.startsWith("#space=") ? location.hash.slice(7) : "";
+    async function joinSpaces() {
+      const previous = initial.legacySpace;
+      if (previous && previous !== invite) {
+        try {
+          selectSpace(await connect(previous));
+        } catch (error) {
+          warn((error as Error).message);
+        }
       }
-    if (secret)
-      connect(secret)
-        .then((space) => {
-          useSpace(space);
-          if (open) {
-            clean();
-            dialog(true);
-          }
-        })
-        .catch((error) => warn(error.message));
+      if (invite) {
+        try {
+          selectSpace(await connect(invite));
+          clean();
+          dialog(true);
+        } catch (error) {
+          warn((error as Error).message);
+        }
+      }
+    }
+    void joinSpaces();
     const changed = () => location.reload();
     addEventListener("hashchange", changed);
     return () => removeEventListener("hashchange", changed);
@@ -117,7 +143,7 @@ function Workspace({ lib }: { lib: Library }) {
     viewAs(next);
     if (!inside && next !== "Plan" && !setup) {
       show("new");
-      set(initial.fresh());
+      set(initial.fresh(roster));
     }
     scrollTo({ top: 0, behavior: "instant" });
   }
@@ -126,22 +152,20 @@ function Workspace({ lib }: { lib: Library }) {
     clean();
     show(where);
     viewAs("Plan");
-    set(initial.fresh());
+    set(initial.fresh(roster));
     useId("");
-    revision(undefined);
     status("");
     stale(false);
     failed(false);
     scrollTo({ top: 0, behavior: "instant" });
   }
-  function open(entry: Saved, next: View = "Plan", remote?: Shared) {
+  function open(entry: Saved, next: View = "Plan") {
     clean();
     useId(entry.id);
     set(entry.series);
     show("saved");
     viewAs(next);
-    revision(remote ?? (space && entry.remote?.space === space.id ? entry.remote : undefined));
-    status("");
+    status(entry.remote?.dirty ? "Changes on this device" : "");
     stale(false);
     dialog(false);
     scrollTo({ top: 0, behavior: "instant" });
@@ -153,15 +177,41 @@ function Workspace({ lib }: { lib: Library }) {
     else if (lost) warn("");
     save((prev) => [entry, ...prev.filter((v) => v.id !== entry.id)]);
   }
-  function create(series: Series, next: View = "Plan", remote?: Shared) {
+  function create(series: Series, next: View = "Plan") {
     const entry = item(series);
-    if (remote && space) entry.remote = { ...remote, space: space.id };
-    open(entry, next, remote);
+    open(entry, next);
+    persist(entry);
+  }
+  function openShared(series: Series, remote: Remote) {
+    if (lost && !confirm("Leave unsaved changes?")) return;
+    const existing = saved.find((v) => v.remote?.space === remote.space && v.remote.id === remote.id);
+    if (existing?.remote) {
+      if (existing.remote.version === remote.version) {
+        open(existing);
+        return;
+      }
+      if (
+        existing.remote.dirty !== false &&
+        !confirm(
+          "Replace your unpublished edits with the team’s latest version? Cancel to keep editing your local version.",
+        )
+      ) {
+        open(existing);
+        return;
+      }
+    }
+    const entry = { id: existing?.id ?? crypto.randomUUID(), series, remote, updated: Date.now() };
+    open(entry);
     persist(entry);
   }
   const edit: Edit = (change) => {
     const next = structuredClone(s);
     change(next);
+    if (view === "My team" || (setup && next.teams[0].name !== s.teams[0].name)) {
+      setRoster(next.teams[0]);
+      if (!saveTeam(next.teams[0]))
+        warn("Your team changes are only available in this tab. Create a series and copy its link to keep them.");
+    }
     if (setup) {
       set(next);
       return;
@@ -175,7 +225,7 @@ function Workspace({ lib }: { lib: Library }) {
       id,
       series: next,
       updated: Date.now(),
-      remote: shared && space ? { ...shared, space: space.id } : undefined,
+      remote: shared ? { ...shared, dirty: true } : undefined,
     });
     if (shared && !conflict) status("Changes on this device");
   };
@@ -188,7 +238,12 @@ function Workspace({ lib }: { lib: Library }) {
           onClick={() => {
             const title = prompt("Series name", label(entry.series))?.trim();
             if (title)
-              persist({ ...entry, series: { ...entry.series, title: title.slice(0, 60) }, updated: Date.now() });
+              persist({
+                ...entry,
+                remote: entry.remote ? { ...entry.remote, dirty: true } : undefined,
+                series: { ...entry.series, title: title.slice(0, 60) },
+                updated: Date.now(),
+              });
           }}
         >
           <Pencil />
@@ -221,20 +276,43 @@ function Workspace({ lib }: { lib: Library }) {
       </div>
     );
   }
+  function keepLocal() {
+    persist({ id, series: s, updated: Date.now() });
+    stale(false);
+    status("");
+  }
   async function push() {
-    if (!space) return;
+    if (!destination) return;
     wait(true);
     try {
-      const row = await publish(space, s, shared);
-      const meta = { id: row.id, version: row.version, space: space.id };
-      revision(meta);
-      persist({ id, series: s, updated: Date.now(), remote: meta });
-      join({ ...space, rows: [row, ...space.rows.filter((r) => r.id !== row.id)] });
+      const row = await publish(destination, s, shared);
+      persist({
+        id,
+        series: s,
+        updated: Date.now(),
+        remote: { id: row.id, version: row.version, space: destination.id, dirty: false },
+      });
       stale(false);
-      status("Published to " + space.name);
-    } catch (e) {
-      stale(e instanceof Conflict);
-      status((e as Error).message);
+      status("Published to " + destination.name);
+    } catch (error) {
+      if (error instanceof Removed) keepLocal();
+      stale(error instanceof Conflict);
+      status(
+        error instanceof Removed ? error.message + " You still have your local copy." : (error as Error).message,
+      );
+    } finally {
+      wait(false);
+    }
+  }
+  async function loadLatest() {
+    if (!destination || !shared) return;
+    wait(true);
+    try {
+      const latest = await loadShared(destination, shared.id);
+      openShared(latest.series, latest.remote);
+    } catch (error) {
+      if (error instanceof Removed) keepLocal();
+      status((error as Error).message);
     } finally {
       wait(false);
     }
@@ -261,13 +339,7 @@ function Workspace({ lib }: { lib: Library }) {
               data-op="space"
               title={space?.name ?? "Team space"}
               aria-label="Team space"
-              onClick={() => {
-                dialog(true);
-                if (space)
-                  connect(space.secret)
-                    .then(join)
-                    .catch((error) => warn(error.message));
-              }}
+              onClick={() => dialog(true)}
             >
               <Users />
               <span>{space?.name ?? "Team space"}</span>
@@ -379,10 +451,10 @@ function Workspace({ lib }: { lib: Library }) {
                     Saved on device
                   </small>
                 )}
-                {space && mode === "saved" && (
+                {destination && mode === "saved" && (
                   <button disabled={busy} data-op="publish" onClick={push}>
                     <Upload />
-                    {shared ? "Update team" : "Publish to team"}
+                    {shared ? "Update " + destination.name : "Publish to team"}
                   </button>
                 )}
                 <button data-op="share" onClick={() => link(s)}>
@@ -396,15 +468,12 @@ function Workspace({ lib }: { lib: Library }) {
                 {sync}
                 {conflict && (
                   <div class="row">
-                    <button onClick={() => dialog(true)}>Load team series</button>
-                    <button
-                      onClick={() => {
-                        revision(undefined);
-                        status("");
-                        stale(false);
-                        persist({ id, series: s, updated: Date.now() });
-                      }}
-                    >
+                    {destination && (
+                      <button data-op="load-latest" onClick={loadLatest}>
+                        Load team series
+                      </button>
+                    )}
+                    <button data-op="keep-local" onClick={keepLocal}>
                       Keep mine as a copy
                     </button>
                   </div>
@@ -441,6 +510,11 @@ function Workspace({ lib }: { lib: Library }) {
             data={data}
             lib={lib}
             replaying={mode === "replay"}
+            showResult={() => {
+              const result = structuredClone(s);
+              finish(result, lib.featured.replay[current(s).number - 1].winner!);
+              set(result);
+            }}
             advance={(n, step) => set(replay(lib, n, step))}
           />
         )}
@@ -459,11 +533,11 @@ function Workspace({ lib }: { lib: Library }) {
             dialog(false);
             clean();
           }}
-          space={space}
-          set={useSpace}
-          load={(series, row) => {
-            if (!lost || confirm("Leave unsaved changes?")) create(series, "Plan", row);
-          }}
+          rooms={rooms}
+          creating={params.get("space") === "new" && location.search !== ""}
+          select={selectSpace}
+          leave={leaveSpace}
+          load={openShared}
         />
       )}
     </div>

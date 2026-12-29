@@ -5,6 +5,7 @@ type Lineup = { name: string; players: string[]; picks: string[]; bans: string[]
 type RecordRow = { date: string; number: number; teams: Lineup[] };
 export type Library = {
   records: RecordRow[];
+  tags?: Record<string, string>;
   featured: { names: string[]; starters: string[][]; date: string; replay: Game[] };
 };
 
@@ -53,6 +54,7 @@ export function scout(lib: Library, before?: string) {
     history,
     tendencies,
     teams: [...latest.keys()].sort(),
+    tag: (name: string) => lib.tags?.[name] ?? "",
     players: [...stats.keys()].sort(),
   };
 }

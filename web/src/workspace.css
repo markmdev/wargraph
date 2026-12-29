@@ -1,3 +1,4 @@
+@import "./brief.css";
 @import "./draft.css";
 .workspace {
   background: #101113;
@@ -306,6 +307,10 @@ summary {
 .seriesHead > div > div {
   max-width: 100%;
 }
+.seriesHead [data-op="publish"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .seriesHead small svg {
   color: var(--accent);
 }
@@ -449,25 +454,6 @@ summary {
 }
 .trendGrid summary {
   margin-bottom: 5px;
-}
-.brief {
-  overflow-wrap: anywhere;
-}
-.brief h2,
-.brief h3 {
-  margin: 22px 0;
-}
-.briefLine {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  display: grid;
-  grid-template-columns: 110px 1fr;
-}
-.briefLine strong {
-  color: var(--accent);
-}
-.briefLine p {
-  white-space: pre-line;
 }
 @media screen and (min-width: 851px) and (max-height: 830px) {
   .workspace main {
@@ -862,77 +848,7 @@ summary {
   .optionRow.eyebrow {
     position: static;
   }
-  .brief {
-    padding: 14px;
-  }
-  .briefLine {
-    grid-template-columns: 78px 1fr;
-    font-size: 14px;
-  }
   .noPrint {
     flex-wrap: wrap;
-  }
-}
-@page {
-  size: A4;
-  margin: 12mm;
-}
-@media print {
-  .workspace header,
-  .seriesHead,
-  .noPrint,
-  dialog,
-  .workspace main > [role="alert"] {
-    display: none;
-  }
-  .workspace,
-  .workspace *,
-  .workspace main,
-  body {
-    background: white !important;
-    color: black !important;
-  }
-  .workspace main,
-  .workspace footer {
-    width: 100%;
-    margin: 0;
-    padding: 0;
-    min-height: 0;
-  }
-  .workspace main {
-    display: block;
-  }
-  .workspace footer {
-    padding-top: 8pt;
-    display: block;
-    font-size: 8pt;
-  }
-  .workspace footer span {
-    display: block;
-    max-width: 100%;
-  }
-  .brief {
-    font-size: 10pt;
-    border: 0;
-    padding: 0;
-  }
-  .brief h2,
-  .brief h3 {
-    margin: 9pt 0;
-  }
-  .briefLine {
-    grid-template-columns: 70pt 1fr;
-    font-size: 10pt;
-    padding: 5pt 0;
-  }
-  .briefLine p {
-    white-space: normal;
-  }
-  .workspace:has(.briefLine:nth-child(12)) .brief {
-    font-size: 8pt;
-  }
-  .workspace:has(.briefLine:nth-child(12)) .briefLine {
-    font-size: 8pt;
-    padding: 2pt 0;
   }
 }

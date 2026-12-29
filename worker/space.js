@@ -50,7 +50,8 @@ export class TeamSpace {
     if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) return reply({}, 400);
     const key = "summary:" + id;
     const row = await this.store.get(key);
-    if (action === "read") return row ? reply({ ...row, link: await this.store.get(id) }) : reply({}, 404);
+    if (action === "read") return row ? reply({ ...row, link: await this.store.get(id) }) : reply({}, 410);
+    if (action === "save" && !row && typeof version === "string") return reply({}, 410);
     if ((row?.version ?? null) !== version) return reply({}, 409);
     if (action === "remove" && row) {
       await this.store.delete([id, key]);

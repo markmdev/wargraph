@@ -96,9 +96,9 @@ function TeamPicker({ data, close, pick }: { data: Scout; close: () => void; pic
   const [q, set] = useState("");
   const key = q.trim().toLowerCase();
   const teams = data.teams.filter((t) =>
-    [t, ...data.team(t).players.map((p) => p.name)].some((n) => n.toLowerCase().includes(key)),
+    [t, data.tag(t), ...data.team(t).players.map((p) => p.name)].some((n) => n.toLowerCase().includes(key)),
   );
-  const exact = data.teams.find((t) => t.toLowerCase() === key);
+  const exact = key && teams.find((t) => t.toLowerCase() === key || data.tag(t).toLowerCase() === key);
   return (
     <Modal title="Choose a team" close={close}>
       <SearchBox value={q} set={(v) => set(v.slice(0, 48))} placeholder="Search teams or players" />
@@ -109,9 +109,11 @@ function TeamPicker({ data, close, pick }: { data: Scout; close: () => void; pic
             Add {q}
           </button>
         )}
-        {teams.map((t) => (
+        {(exact ? [exact, ...teams.filter((name) => name !== exact)] : teams).map((t) => (
           <button data-team={t} key={t} onClick={() => pick(t)}>
-            <b>{t}</b>
+            <b class="row">
+              {t} {data.tag(t) && data.tag(t) !== t && <small>{data.tag(t)}</small>}
+            </b>
             <small>
               {data
                 .team(t)

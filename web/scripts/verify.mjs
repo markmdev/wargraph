@@ -10,7 +10,7 @@ import { chromium } from "playwright";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { LEAGUE } from "../src/league.ts";
 import { RIOT_NOTICE } from "../src/notice.ts";
-import { decode } from "../src/links.ts";
+import { decode, encode } from "../src/links.ts";
 
 const names = ["North", "South", "East"];
 const roster = (name) => ["Top", "Jungle", "Mid", "Bot", "Support"].map((r) => name + r);
@@ -55,6 +55,7 @@ const replay = Array.from({ length: 5 }, (_, i) => {
   };
 });
 const fixture = {
+  tags: { North: "NTH", South: "STH", East: "EST" },
   records,
   featured: { replay, names: names.slice(0, 2), date: "2026-04-04", starters: names.slice(0, 2).map(roster) },
 };
@@ -76,6 +77,7 @@ before(async () => {
     [
       "node_modules/wrangler/bin/wrangler.js",
       "dev",
+      "scripts/routing-worker.mjs",
       "--config",
       "../wrangler.jsonc",
       "--local",
@@ -166,9 +168,12 @@ for (const phone of [false, true])
         if (route === "/draft") await p.locator('a[href="/draft"]').first().click();
         const legal = p.getByText(RIOT_NOTICE, { exact: true });
         await legal.waitFor({ state: "visible" });
-        assert.equal(await p.locator('a[href*="verified"]').count(), 0);
+        await p.locator('footer a[href="https://lol.fandom.com/"]').waitFor();
+        await p.locator('footer a[href="https://creativecommons.org/licenses/by-sa/3.0/"]').waitFor();
+        assert.equal(await p.locator('a[href*="verified"], footer a[href*="github.com"]').count(), 0);
       }
       await p.click('[data-select-team="1"]');
+      await p.locator("dialog input").fill(" eSt ");
       await p.click("[data-team=East]");
       await create(p);
       const s = await series(p);
@@ -328,6 +333,14 @@ test("one-page PDF retains the final note, kept champion and data attribution", 
   await task.destroy();
   await p.close();
 });
+const publish = async (page, expected) => {
+  const observed = page.waitForResponse(
+    (r) => r.url().endsWith("/api/space") && r.request().postDataJSON().action === "save",
+  );
+  await op(page, "publish").click();
+  assert.equal((await observed).status(), expected);
+};
+
 test("two browsers exchange shared plans, pool edits and a conflicting save through a local SQLite Durable Object", async () => {
   const p = await open("/draft?space=new");
   await p.locator("dialog input").fill("Test club");
@@ -337,13 +350,6 @@ test("two browsers exchange shared plans, pool edits and a conflicting save thro
   await p.keyboard.press("Escape");
   await create(p);
   await p.locator("textarea").first().fill("one");
-  const publish = async (page, expected) => {
-    const observed = page.waitForResponse(
-      (r) => r.url().endsWith("/api/space") && r.request().postDataJSON().action === "save",
-    );
-    await op(page, "publish").click();
-    assert.equal((await observed).status(), expected);
-  };
   await publish(p, 200);
   const other = await open("/draft" + space, true);
   await op(other, "open-team").click();
@@ -360,6 +366,7 @@ test("two browsers exchange shared plans, pool edits and a conflicting save thro
   await publish(p, 409);
   assert.equal((await series(p)).notes[0], "private");
   await op(p, "space").click();
+  p.once("dialog", (dialog) => dialog.accept());
   await op(p, "open-team").click();
   const updated = await series(p);
   assert.equal(updated.notes[0], "two");
@@ -420,4 +427,283 @@ test("a series in progress rejects nine picks, carries ten and respects an indep
   assert.equal(s.games[1].blueTeam, "0");
   assert.equal(s.games[1].actions[0].side, "red");
   await p.close();
+});
+test("portraits and static pages bypass Worker execution while private URLs still require it", async () => {
+  for (const path of [
+    "/verified",
+    "/verified/login",
+    "/api/verified/cards",
+    "/api/verified/scorecard",
+    "/api/space",
+  ]) {
+    const res = await fetch(base + path);
+    assert.equal(res.headers.get("x-test-worker"), "invoked", path);
+    assert.equal(res.status, path === "/api/space" ? 403 : 401, path);
+    assert.match(res.headers.get("cache-control"), /private, no-store/);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    if (path.startsWith("/verified"))
+      assert.match(res.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  }
+  for (const path of ["/champions/Gnar.png", "/", "/draft", "/library.json"]) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200, path);
+    assert.equal(res.headers.get("x-test-worker"), null, path);
+  }
+  assert.equal((await fetch(base + "/results")).status, 404);
+});
+async function addToTop(p, n) {
+  await nav(p, "My team");
+  await p.click('[data-player="0"]');
+  await op(p, "add-champ").click();
+  await p.click('[data-champ="' + n + '"]');
+  await p.keyboard.press("Escape");
+}
+test("a keep can move from a finished game to a later open slot", async () => {
+  const p = await open();
+  await create(p);
+  const keep = async (n) => {
+    await p.click('[data-slot="' + n + '-SUP"]');
+    await p.click("[data-champ=Rakan]");
+    assert.equal(await p.locator("dialog[open]").count(), 0);
+  };
+  await keep(1);
+  await tab(p, "Draft");
+  for (let i = 0; i < 20; i++) await op(p, "commit").click();
+  await p.click('[data-winner="0"]');
+  await keep(3);
+  assert.deepEqual((await series(p)).keeps, [{ champion: "Rakan", game: 3, role: "SUP" }]);
+  await p.close();
+});
+test("My team edits survive tab changes, reload, and creating another series", async () => {
+  const p = await open();
+  await addToTop(p, "Teemo");
+  await nav(p, "Series");
+  await nav(p, "My team");
+  assert.equal(await p.locator('[data-player="0"] img[alt=Teemo]').count(), 1);
+  await p.reload();
+  await create(p);
+  assert((await series(p)).teams[0].players[0].added.includes("Teemo"));
+  await addToTop(p, "Anivia");
+  await p.reload();
+  await op(p, "new").click();
+  await create(p);
+  assert.deepEqual((await series(p)).teams[0].players[0].added, ["Teemo", "Anivia"]);
+  await p.close();
+});
+async function club(name = "Original") {
+  const p = await open("/draft?space=new");
+  await p.locator("dialog input").fill(name);
+  await op(p, "create-space").click();
+  await op(p, "copy").waitFor();
+  const hash = new URL(await p.locator("dialog input").inputValue()).hash;
+  await p.keyboard.press("Escape");
+  return { p, hash };
+}
+async function published() {
+  const room = await club();
+  await create(room.p);
+  await publish(room.p, 200);
+  await room.p.locator("main [role=status]").waitFor();
+  return room;
+}
+async function oldBookmark({ p, hash }) {
+  await p.evaluate((secret) => {
+    const plans = Object.entries(localStorage).filter(([key]) => key.startsWith("wargraph.plan."));
+    localStorage.clear();
+    for (const [key, value] of plans) localStorage.setItem(key, value);
+    localStorage.setItem("wargraph.space", secret);
+  }, hash.slice(7));
+}
+test("a slow space lookup cannot turn an update into a second publish", async () => {
+  const legacy = await published();
+  const { p } = legacy;
+  await oldBookmark(legacy);
+  const started = p.waitForRequest(
+    (req) => req.url().endsWith("/api/space") && req.postDataJSON().action === "list",
+  );
+  const { promise, resolve } = Promise.withResolvers();
+  await p.route("**/api/space", async (route) => {
+    if (route.request().postDataJSON().action === "list") await promise;
+    await route.continue();
+  });
+  await p.reload();
+  await started;
+  await op(p, "open").click();
+  await p.locator("textarea").first().fill("during lookup");
+  resolve();
+  await op(p, "publish").waitFor();
+  await publish(p, 200);
+  await op(p, "space").click();
+  await op(p, "open-team").first().waitFor();
+  assert.equal(await op(p, "open-team").count(), 1);
+  await p.close();
+});
+test("an offline edit retains the original revision across reload and receives a stale save conflict", async () => {
+  const { p, hash } = await published();
+  await oldBookmark({ p, hash });
+  const other = await open("/draft" + hash);
+  await op(other, "open-team").click();
+  await p.route("**/api/space", (r) => r.abort());
+  await p.reload();
+  await op(p, "open").click();
+  await p.locator("textarea").first().fill("offline");
+  const warning = await p.locator("[role=alert]").first().innerText();
+  assert(!/failed to fetch|networkerror/i.test(warning));
+  await other.locator("textarea").first().fill("other");
+  await publish(other, 200);
+  await p.unroute("**/api/space");
+  await p.reload();
+  await op(p, "open").click();
+  await publish(p, 409);
+  assert.equal((await series(p)).notes[0], "offline");
+  await other.close();
+  await p.close();
+});
+test("opening a shared series repeatedly reuses a single local plan and preserves unpublished edits", async () => {
+  const { p, hash } = await published();
+  const other = await open("/draft" + hash);
+  await op(other, "open-team").click();
+  await other.locator("textarea").first().fill("pending");
+  for (let i = 0; i < 2; i++) {
+    await op(other, "space").click();
+    await op(other, "open-team").click();
+  }
+  const saved = await series(other);
+  await nav(other, "Series");
+  assert.equal(await op(other, "open").count(), 1);
+  assert.equal(saved.notes[0], "pending");
+  await p.close();
+  await other.close();
+});
+test("joining a second space retains the first through reload, and leaving can be cancelled", async () => {
+  const a = await club("Alpha"),
+    b = await club("Beta");
+  const p = a.p;
+  await p.goto(base + "/draft" + b.hash);
+  await op(p, "copy").waitFor();
+  await p.reload();
+  await op(p, "space").click();
+  const switcher = op(p, "spaces");
+  await switcher.waitFor();
+  const roomNames = await switcher.locator("option").allTextContents();
+  assert(["Alpha", "Beta"].every((n) => roomNames.includes(n)));
+  await switcher.selectOption({ label: "Alpha" });
+  await op(p, "copy").waitFor();
+  assert(new URL(await p.locator("dialog input").inputValue()).hash === a.hash);
+  p.once("dialog", (d) => d.dismiss());
+  await op(p, "leave").click();
+  assert(new URL(await p.locator("dialog input").inputValue()).hash === a.hash);
+  p.once("dialog", (d) => d.accept());
+  await op(p, "leave").click();
+  await p.reload();
+  await op(p, "space").click();
+  await op(p, "copy").waitFor();
+  assert(new URL(await p.locator("dialog input").inputValue()).hash === b.hash);
+  await p.close();
+  await b.p.close();
+});
+test("deletion on another device preserves the local draft without offering a nonexistent remote version", async () => {
+  const { p, hash } = await published();
+  const other = await open("/draft" + hash);
+  other.once("dialog", (dialog) => dialog.accept());
+  const removal = other.waitForResponse(
+    (r) => r.url().endsWith("/api/space") && r.request().postDataJSON().action === "remove",
+  );
+  await op(other, "remove-team").click();
+  assert.equal((await removal).status(), 200);
+  await p.locator("textarea").first().fill("unsent");
+  await publish(p, 410);
+  await p.locator("main [role=status]").waitFor();
+  assert.equal(await p.locator("main [role=status] button").count(), 0);
+  assert.equal((await series(p)).notes[0], "unsent");
+  await p.close();
+  await other.close();
+});
+test("showing the replay result leaves the device list untouched until a copy is saved", async () => {
+  const p = await open("/draft?replay=5");
+  for (let n = 0; n < 19; n++) await op(p, "next").click();
+  assert.equal((await series(p)).games[4].winner, "blue");
+  await nav(p, "Series");
+  assert.equal(await op(p, "open").count(), 0);
+  await p.close();
+});
+test("dense PDF identifies picks by role, names remaining options and includes the last draft and credits", async () => {
+  const p = await open();
+  await create(p);
+  const s = await series(p);
+  s.games = structuredClone(replay);
+  const last = s.games.at(-1);
+  last.winner = null;
+  last.drafts = Array.from({ length: 6 }, (_, i) => last.actions.slice(0, 15 + i));
+  s.notes = s.notes.map((_, i) =>
+    ("Note " + (i + 1) + " " + "review the second rotation ".repeat(7)).slice(0, 160),
+  );
+  const unused = catalog.slice(100, 160);
+  s.teams.forEach((team, t) =>
+    team.players.forEach((player, r) => {
+      player.regulars = unused.slice((t * 5 + r) * 6, (t * 5 + r + 1) * 6);
+    }),
+  );
+  await p.goto(base + "/draft" + encode(s));
+  await tab(p, "Match brief");
+  const task = getDocument({ data: new Uint8Array(await p.pdf({ preferCSSPageSize: true })) });
+  const pdf = await task.promise;
+  assert.equal(pdf.numPages, 1);
+  const page = await pdf.getPage(1);
+  assert(Math.abs(page.view[2] - 595) < 2 && Math.abs(page.view[3] - 842) < 2);
+  const text = (await page.getTextContent()).items
+    .map((x) => x.str)
+    .join(" ")
+    .replace(/\s/g, "");
+  for (const name of [...unused, "Note 5", "Leaguepedia", "CC BY-SA"])
+    assert(text.includes(name.replace(/\s/g, "")), name);
+  for (const a of last.actions.filter((a) => a.kind === "pick")) {
+    const role = { TOP: "Top", JNG: "Jungle", MID: "Mid", BOT: "Bot", SUP: "Support" }[a.role];
+    const expected = [last.actions, ...last.drafts].filter((actions) =>
+      actions.some((pick) => pick.champion === a.champion),
+    ).length;
+    assert.equal(text.split(role + a.champion.replace(/\s/g, "")).length - 1, expected, role + " " + a.champion);
+  }
+  await task.destroy();
+  await p.close();
+});
+test("switching spaces cannot redirect an existing shared series to a different team", async () => {
+  const { p, hash } = await published();
+  const second = await club("Another club");
+  await p.goto(base + "/draft" + second.hash);
+  await op(p, "copy").waitFor();
+  await p.keyboard.press("Escape");
+  await op(p, "open").click();
+  await p.locator("textarea").first().fill("For the original team");
+  await publish(p, 200);
+  const first = await open("/draft" + hash);
+  await op(first, "open-team").click();
+  assert.equal((await series(first)).notes[0], "For the original team");
+  const read = second.p.waitForResponse(
+    (r) => r.url().endsWith("/api/space") && r.request().postDataJSON().action === "list",
+  );
+  await op(second.p, "space").click();
+  assert.equal((await (await read).json()).rows.length, 0);
+  await first.close();
+  await p.close();
+  await second.p.close();
+});
+test("a conflicting save can keep the local copy independent before loading the team's update", async () => {
+  const { p, hash } = await published();
+  const other = await open("/draft" + hash);
+  await op(other, "open-team").click();
+  await other.locator("textarea").first().fill("team note");
+  await publish(other, 200);
+  await p.locator("textarea").first().fill("private note");
+  await publish(p, 409);
+  await op(p, "keep-local").click();
+  await op(p, "space").click();
+  await op(p, "open-team").click();
+  assert.equal((await series(p)).notes[0], "team note");
+  await nav(p, "Series");
+  assert.equal(await op(p, "open").count(), 2);
+  await op(p, "open").last().click();
+  assert.equal((await series(p)).notes[0], "private note");
+  await p.close();
+  await other.close();
 });

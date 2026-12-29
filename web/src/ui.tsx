@@ -24,7 +24,6 @@ export function Footer() {
         Match data from <a href="https://lol.fandom.com/">Leaguepedia</a>,{" "}
         <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.
       </span>
-      <a href="https://github.com/markmdev/wargraph">GitHub</a>
     </footer>
   );
 }

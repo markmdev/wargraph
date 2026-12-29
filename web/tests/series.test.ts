@@ -166,3 +166,18 @@ test("player records follow substitutions, cutoff excludes the current series, t
   assert.equal(a.tendencies("North", 3).games, 1);
   assert.deepEqual(scout(lib).team("South").players[0].regulars, ["Vi"]);
 });
+test("an unused keep expires after a win, while a pick remains unavailable to both sides", () => {
+  for (const ban of [false, true]) {
+    const s = make();
+    setKeep(s, { game: 1, role: "SUP", champion: "Rakan" });
+    if (ban) play(s, "Rakan");
+    fill(s);
+    const used = current(s).actions[6].champion;
+    finish(s, "blue");
+    const saved = decode(encode(s));
+    setKeep(saved, { game: 3, role: "SUP", champion: "Rakan" });
+    assert.deepEqual(decode(encode(saved)).keeps, [{ game: 3, role: "SUP", champion: "Rakan" }]);
+    assert.throws(() => setKeep(saved, { game: 4, role: "BOT", champion: "Rakan" }));
+    assert.throws(() => setKeep(saved, { game: 4, role: "MID", champion: used }));
+  }
+});

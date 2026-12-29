@@ -1,0 +1,188 @@
+.brief {
+  overflow-wrap: anywhere;
+}
+.brief h2,
+.brief h3 {
+  margin: 22px 0;
+}
+.briefLine {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 110px 1fr;
+}
+.briefLine strong {
+  color: var(--accent);
+}
+.briefLine p {
+  white-space: pre-line;
+}
+@page {
+  size: A4;
+  margin: 12mm;
+}
+@media print {
+  .workspace header,
+  .seriesHead,
+  .noPrint,
+  dialog,
+  .workspace main > [role="alert"] {
+    display: none;
+  }
+  :root {
+    color-scheme: light;
+    background: white !important;
+  }
+  .workspace {
+    --line: #b6bcc2;
+  }
+  .workspace,
+  .workspace *,
+  .workspace main,
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  body .workspace main,
+  body .workspace footer {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+  }
+  body .workspace main {
+    display: block;
+  }
+  body .workspace footer {
+    margin-top: 8pt;
+    padding-top: 6pt;
+    display: block;
+    font-size: 8pt;
+  }
+  .workspace footer span {
+    display: block;
+    max-width: 100%;
+  }
+  .workspace .brief {
+    font-size: 10pt;
+    line-height: 1.28;
+    border: 0;
+    padding: 0;
+  }
+  .workspace .brief.dense {
+    font-size: 8.5pt;
+    line-height: 1.22;
+  }
+  .brief h2,
+  .brief h3 {
+    margin: 8pt 0;
+  }
+  .brief h2 {
+    font-size: 17pt;
+  }
+  .brief h3 {
+    font-size: 12pt;
+  }
+  .briefLine {
+    grid-template-columns: 55pt 1fr;
+    padding: 4pt 0;
+    break-inside: avoid;
+  }
+  .dense .briefLine {
+    padding: 2.8pt 0;
+  }
+  .briefLine p {
+    white-space: normal;
+    color: #373e43 !important;
+  }
+  .briefPicks small {
+    color: #50565c !important;
+    font-weight: 500;
+  }
+  .briefPicks b {
+    display: inline-block;
+    min-width: 5.4em;
+  }
+  .dense .briefPools td,
+  .dense .briefPools th {
+    padding-block: 0.3em;
+  }
+  .workspace .brief .briefPicks {
+    margin: 0.08em 0;
+  }
+  .workspace footer {
+    line-height: 1.22;
+  }
+}
+.briefPools {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+.briefPools th,
+.briefPools td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.42em 0.6em;
+  vertical-align: top;
+}
+.briefPools th:first-child {
+  width: 7.8em;
+  padding-left: 0;
+}
+.briefPools thead th {
+  color: var(--mute);
+}
+.briefPools td b {
+  display: inline-block;
+  margin-right: 0.6em;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.briefPicks {
+  margin: 0.16em 0;
+}
+.briefPicks span,
+.briefPicks b {
+  margin-right: 0.9em;
+}
+.briefPicks span {
+  display: inline-block;
+}
+.briefPicks small {
+  font-size: 0.92em;
+  font-weight: 600;
+  color: var(--mute);
+}
+.briefLine p {
+  margin-top: 0.25em;
+}
+@media screen and (max-width: 700px) {
+  .workspace .brief {
+    padding: 14px;
+    font-size: 14px;
+  }
+  .briefLine {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .briefPools th:first-child {
+    width: 5.4em;
+  }
+  .briefPools td,
+  .briefPools th {
+    padding: 6px 4px;
+  }
+  .briefPicks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    margin: 0.4em 0;
+  }
+  .briefPicks b {
+    grid-column: 1/-1;
+  }
+  .briefPicks span {
+    margin-right: 0;
+  }
+}
