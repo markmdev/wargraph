@@ -951,3 +951,42 @@ test("quick find protects a failed save when opening the same or another series"
   assert.equal((await series(p)).notes[0], "Unstored rotation");
   await p.close();
 });
+
+test("Enter confirms a clicked champion but only selects an unselected focused row", async () => {
+  const p = await open();
+  await create(p);
+  await tab(p, "Draft");
+  await p.click("[data-option=Ahri]");
+  await p.keyboard.press("Enter");
+  const actions = async () => (await series(p)).games[0].actions.map((a) => a.champion);
+  assert.deepEqual(await actions(), ["Ahri"]);
+  await p.locator("[data-option=Gnar]").focus();
+  await p.keyboard.press("Enter");
+  assert.deepEqual(await actions(), ["Ahri"]);
+  await p.locator("[data-option=Gnar]").focus();
+  await p.keyboard.press("Enter");
+  assert.deepEqual(await actions(), ["Ahri", "Gnar"]);
+  await p.close();
+});
+
+for (const source of ["replay", "shared link"])
+  test("My team edits in a " + source + " stay with the series copy", async () => {
+    const p = await open();
+    await create(p);
+    const path = source === "replay" ? "?replay=5" : await copy(p);
+    await addToTop(p, "Teemo");
+    const mine = (await series(p)).teams[0];
+    await p.goto(base + "/draft" + path);
+    await op(p, "save-copy").waitFor();
+    await addToTop(p, "Anivia");
+    await addToTop(p, "Braum");
+    await p.reload();
+    await op(p, "open").first().click();
+    assert.deepEqual((await series(p)).teams[0].players[0].added, ["Anivia", "Braum"]);
+    await addToTop(p, "Lulu");
+    await p.reload();
+    await op(p, "new").click();
+    await create(p);
+    assert.deepEqual((await series(p)).teams[0], mine);
+    await p.close();
+  });

@@ -35,7 +35,7 @@ import {
   type Loss,
   type Series,
 } from "./series.ts";
-import { Face, Lane, Tip } from "./ui.tsx";
+import { Face, Lane, Tip, RegularsNote } from "./ui.tsx";
 import { Modal, SearchBox, IconButton, Choice } from "./forms.tsx";
 import { Totals } from "./plan.tsx";
 import { matches } from "./search.ts";
@@ -493,7 +493,10 @@ export function Draft({
       optionRefs.current.get(name)?.scrollIntoView({ block: "nearest" });
       return;
     }
-    if (e.key === "Enter" && (el === searchRef.current || el === document.body)) {
+    if (
+      e.key === "Enter" &&
+      (el === searchRef.current || el === document.body || el.matches('[data-option][aria-pressed="true"]'))
+    ) {
       e.preventDefault();
       commit();
     }
@@ -594,6 +597,7 @@ export function Draft({
           <Board s={s} swap={target} />
           <div className="rounded-xl border bg-card px-3 py-2.5">
             <Totals s={s} />
+            <RegularsNote />
           </div>
           {g.actions.length > 0 && (
             <details data-history className="group">

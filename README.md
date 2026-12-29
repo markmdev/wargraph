@@ -30,9 +30,9 @@ The screenshots and walkthrough below use this branch. The hosted version change
 
 The [Cloud9 category brief](https://cloud9.devpost.com/details/submission-specifics) asks about repetition and changes deep in a series. Choose **Opponents → FlyQuest** from a new series for the whole season.
 
-**What repeats?** In 70 games FlyQuest banned Jarvan IV and Varus 18 times each. Its most frequent picks were Ezreal and Rumble, 14 games apiece. The first column below counts games with each champion on FlyQuest’s own side of the draft.
+**What repeats?** In 70 games FlyQuest banned Jarvan IV and Varus 18 times each. Its most frequent picks were Ezreal and Rumble, 14 games apiece. The **All games** panel counts games with each champion on FlyQuest’s own side of the draft.
 
-**What changes in Games 3–5?** Rumble led FlyQuest’s Game 1 picks with 8 of 25, Jayce led Game 2 with 7 of 25 and Rumble returned to the top with 4 of 15 in Game 3. Pantheon joined Jarvan IV and Varus at 5 bans in 15 Game 3s. Orianna drew two bans in three Game 4s. Only two series reached Game 5. Treat that last column as film to review, too small to infer a reliable pattern.
+**What changes in Games 3–5?** Rumble led FlyQuest’s Game 1 picks with 8 of 25, Jayce led Game 2 with 7 of 25 and Rumble returned to the top with 4 of 15 in Game 3. Pantheon joined Jarvan IV and Varus at 5 bans in 15 Game 3s. Orianna drew two bans in three Game 4s. Only two series reached Game 5, too few to infer a reliable pattern.
 
 ![FlyQuest bans and picks across all games and by game number](docs/screens/opponent.png)
 
@@ -76,6 +76,8 @@ Two headless **JetBrains Junie CLI (`26.9.7`)** sessions contributed production 
 
 1. **2 December 2026 — Offline sparring carry (`wargraph local`):** Junie implemented **Carry into the next game** and standalone brief export in a 13-minute session (`3363f7b`). Review caught four gaps in replay legality, the final game, request handling and the ban-reset test (`9fbb1cc`).
 2. **29 December 2026 — Live `/draft` keyboard drafting & Redo:** Junie implemented `/`, arrow navigation, `Enter`/`Escape`, `Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`/`Ctrl+Y` and per-game Redo directly in the live Preact planner (`747c31b`, including a `--resume` pass after the pre-commit hook flagged `document.querySelector`). Cross-family review reproduced five keyboard edge-case bugs in Chromium (publish race, modal `Enter` on Cancel/Close, held `Enter`, stale button focus, `<summary>` `Enter`), all fixed with failing-first browser regressions in the review commit on PR #7.
+
+After the Junie session, the planner moved from Preact to React 19, Tailwind v4 and shadcn/ui.
 
 [Offline task](docs/jetbrains/junie-task.txt) · [Offline transcript](docs/jetbrains/junie-session-2026-12-02.txt) · [Web task](docs/jetbrains/junie-task-2026-12-29.txt) · [Web transcript](docs/jetbrains/junie-session-2026-12-29.txt) · [Case study](AI_SHOWCASE.md)
 
@@ -140,7 +142,7 @@ npm --prefix web run verify
 uv --directory engine run --frozen pytest -q
 ```
 
-[CI](.github/workflows/test.yml) runs the same suites. The local run passed 13 web unit tests, 15 Worker tests, 28 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
+[CI](.github/workflows/test.yml) runs the same suites. The local run passed 13 web unit tests, 15 Worker tests, 36 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
 
 ## Data and licenses
 

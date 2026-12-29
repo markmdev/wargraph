@@ -8,9 +8,10 @@ export type Saved = {
   series: Series;
   updated: number;
   remote?: Remote;
+  independentRoster?: boolean;
 };
-export function item(series: Series): Saved {
-  return { series, updated: Date.now(), id: crypto.randomUUID() };
+export function item(series: Series, independentRoster = false): Saved {
+  return { series, updated: Date.now(), id: crypto.randomUUID(), independentRoster };
 }
 const prefix = "wargraph.plan.";
 const legacyKey = "wargraph.session.v2";
@@ -59,8 +60,14 @@ export function restore() {
   try {
     for (const key of Object.keys(localStorage).filter((k) => k.startsWith(prefix))) {
       try {
-        const { series, updated, remote } = JSON.parse(localStorage.getItem(key)!);
-        list.push({ id: key.slice(prefix.length), series: parseSeries(series), updated, remote });
+        const { series, updated, remote, independentRoster } = JSON.parse(localStorage.getItem(key)!);
+        list.push({
+          id: key.slice(prefix.length),
+          series: parseSeries(series),
+          updated,
+          remote,
+          independentRoster: independentRoster === true,
+        });
       } catch (error) {
         if (!(error instanceof Error)) throw error;
         warning = "A saved series couldn’t be opened. It’s still on this device.";
@@ -92,7 +99,7 @@ export function restore() {
         store.removeItem(legacyKey);
         continue;
       }
-      const saved = item(decode(hash));
+      const saved = item(decode(hash), true);
       list.push(saved);
       if (write(saved)) {
         seen.add(hash);

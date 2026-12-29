@@ -24,7 +24,7 @@ import {
   type Series,
   type Team,
 } from "./series.ts";
-import { Face, Lane } from "./ui.tsx";
+import { Face, Lane, RegularsNote } from "./ui.tsx";
 import { ChampionPicker, dateText, Modal, Choice, useDecision } from "./forms.tsx";
 
 import { motion } from "motion/react";
@@ -532,6 +532,7 @@ export function Teams({
           </Button>
         </div>
       </div>
+      <RegularsNote />
       {message && (
         <p role="status" className="text-primary">
           {message}

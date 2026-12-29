@@ -74,6 +74,14 @@ export function Lane({
   );
 }
 
+export function RegularsNote() {
+  return (
+    <p className="mt-2 text-xs text-muted-foreground">
+      Regulars are champions a player picked in 2+ games, adjusted for your edits.
+    </p>
+  );
+}
+
 export function Tip({ text, children }: { text: string; children: ReactElement }) {
   return (
     <Tooltip>

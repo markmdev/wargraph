@@ -122,7 +122,9 @@ function Workspace({ lib }: { lib: Library }) {
   const [spaces, dialog] = useState(params.get("space") === "new");
   const [sync, status] = useState("");
   const space = rooms[0];
-  const shared = saved.find((entry) => entry.id === id)?.remote;
+  const active = saved.find((entry) => entry.id === id);
+  const shared = active?.remote;
+  const independentRoster = mode === "link" || mode === "replay" || active?.independentRoster;
   const destination = shared ? rooms.find((r) => r.id === shared.space) : space;
   const [conflict, stale] = useState(false);
   const [busy, wait] = useState(false);
@@ -210,7 +212,7 @@ function Workspace({ lib }: { lib: Library }) {
     save((prev) => [entry, ...prev.filter((v) => v.id !== entry.id)]);
   }
   function create(series: Series, next: View = "Plan") {
-    const entry = item(series);
+    const entry = item(series, independentRoster);
     open(entry, next);
     persist(entry);
   }
@@ -234,14 +236,20 @@ function Workspace({ lib }: { lib: Library }) {
         return;
       }
     }
-    const entry = { id: existing?.id ?? crypto.randomUUID(), series, remote, updated: Date.now() };
+    const entry = {
+      ...existing,
+      id: existing?.id ?? crypto.randomUUID(),
+      series,
+      remote,
+      updated: Date.now(),
+    };
     open(entry);
     persist(entry);
   }
   const edit: Edit = (change) => {
     const next = structuredClone(s);
     change(next);
-    if (view === "My team" || (setup && next.teams[0].name !== s.teams[0].name)) {
+    if ((!independentRoster && view === "My team") || (setup && next.teams[0].name !== s.teams[0].name)) {
       setRoster(next.teams[0]);
       if (!saveTeam(next.teams[0]))
         warn(
@@ -258,6 +266,7 @@ function Workspace({ lib }: { lib: Library }) {
     }
     set(next);
     persist({
+      ...active,
       id,
       series: next,
       updated: Date.now(),
@@ -266,7 +275,7 @@ function Workspace({ lib }: { lib: Library }) {
     if (shared && !conflict) status("Changes on this device");
   };
   function keepLocal() {
-    persist({ id, series: s, updated: Date.now() });
+    persist({ id, series: s, updated: Date.now(), independentRoster });
     stale(false);
     status("");
   }
@@ -276,6 +285,7 @@ function Workspace({ lib }: { lib: Library }) {
     try {
       const row = await publish(destination, s, shared);
       persist({
+        ...active,
         id,
         series: s,
         updated: Date.now(),
@@ -493,7 +503,10 @@ function Workspace({ lib }: { lib: Library }) {
                         label="Duplicate"
                         onClick={() =>
                           persist(
-                            item({ ...entry.series, title: (label(entry.series) + " copy").slice(0, 60) }),
+                            item(
+                              { ...entry.series, title: (label(entry.series) + " copy").slice(0, 60) },
+                              entry.independentRoster,
+                            ),
                           )
                         }
                       >

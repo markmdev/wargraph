@@ -496,15 +496,14 @@ function Pricing() {
               {plan}
             </h3>
             <p className="my-4 text-3xl font-semibold tracking-tight">
-              {i ? (
+              Free
+              {i === 1 && (
                 <>
-                  <span className="line-through decoration-primary/90">$49</span>{" "}
-                  <span className="text-base font-normal tracking-normal text-muted-foreground">
-                    / team per month after early access
+                  <span className="text-base font-medium tracking-normal"> during early access</span>
+                  <span className="mt-1 block text-base font-normal tracking-normal text-muted-foreground">
+                    $49 per team per month afterwards
                   </span>
                 </>
-              ) : (
-                "Free"
               )}
             </p>
             <ul className="mb-7 space-y-3 text-muted-foreground">
