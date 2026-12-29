@@ -219,7 +219,7 @@ export type Loss = { role: Role; left: number };
 export function options(s: Series) {
   const g = current(s),
     unavailable = excludedFor(s, g);
-  const pools = remaining(s, excludedFor(s, g, g.number === s.best));
+  const pools = remaining(s, excludedFor(s, g, turn(g)?.kind === "ban" || g.number === s.best));
   return LEAGUE.champions
     .filter((c) => !unavailable.has(c.name))
     .map((c) => {

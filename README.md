@@ -142,7 +142,7 @@ npm --prefix web run verify
 uv --directory engine run --frozen pytest -q
 ```
 
-[CI](.github/workflows/test.yml) runs the same suites. The local run passed 13 web unit tests, 15 Worker tests, 36 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
+[CI](.github/workflows/test.yml) runs the same suites. The local run passed 14 web unit tests, 15 Worker tests, 36 browser scenarios and 124 offline tests. Browser scenarios substitute generated teams and matches, run a real local Worker, exchange a plan in two browser contexts and extract the printed PDF’s contents. Worker tests exercise private route controls and scan the public build for private markers.
 
 ## Data and licenses
 
