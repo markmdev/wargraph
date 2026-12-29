@@ -75,6 +75,20 @@ export function restoreSession(store: SessionStore): Session {
   return openSession();
 }
 
+export function restoreBrowserSession(browser: GuardedStore, tab: SessionStore): Session {
+  const legacy = tab.getItem(SESSION_KEY);
+  if (!legacy) return restoreSession(browser);
+  const saved = browser.getItem(SESSION_KEY);
+  const draft = decodeLink(legacy);
+  if (draft.ok && (saved === null || !decodeLink(saved).ok)) {
+    browser.setItem(SESSION_KEY, legacy);
+    if (!browser.failure) tab.removeItem(SESSION_KEY);
+    return openSession(draft.series, draft.line);
+  }
+  tab.removeItem(SESSION_KEY);
+  return restoreSession(browser);
+}
+
 export function resetSession(session: Session, store: GuardedStore): StorageFailure | null {
   Object.assign(session, openSession());
   store.removeItem(SESSION_KEY);

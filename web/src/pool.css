@@ -163,6 +163,10 @@
   color: var(--text-3);
 }
 
+.pool-stat.show-cost, .pool-now p.show-cost {
+  color: var(--scrim);
+  font-weight: 600;
+}
 .grid-scroll {
   padding: 0 16px 20px;
   overflow-y: auto;
@@ -313,8 +317,11 @@
 }
 
 @container pool (max-width: 430px) {
-  .roles .glyph {
+  .roles .glyph, .roles .lane-long {
     display: none;
+  }
+  .roles .lane-short {
+    display: inline;
   }
 }
 
@@ -415,4 +422,9 @@ dialog.pool-sheet {
   .grid-scroll {
     padding: 0 12px 24px;
   }
+}
+
+.pool .tile.armed {
+  border-color: var(--scrim);
+  background: var(--hover);
 }

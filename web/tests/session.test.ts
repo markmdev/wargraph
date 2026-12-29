@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeLink, encodeLink } from "../src/link.ts";
 import { applyAction, autoDraftGame, autoDraftRemaining, createNewSeries, lockGame, pinLine, restoreLine, STARTER_SERIES } from "../src/series.ts";
-import { guardStore, openSession, resetSession, restoreSession, saveSession, SESSION_KEY, type SessionStore } from "../src/session.ts";
+import { guardStore, openSession, resetSession, restoreBrowserSession, restoreSession, saveSession, SESSION_KEY, type SessionStore } from "../src/session.ts";
 import { buildWorld } from "../src/warroom.ts";
 
 function tab(raw: string | null = null) {
@@ -153,4 +153,19 @@ test("a named series retains locked pins through tab restore, including an empty
 test("a tab written before labels and archived pins still opens", () => {
   const { store } = tab("#series=1.verdant.northgate&draft=red.red&check=1owq2pc");
   assert.deepEqual(restoreSession(store), openSession(custom()));
+});
+
+test("old tab drafts migrate once, without overwriting a newer browser draft or losing a refused write", () => {
+  const legacy = tab(encodeLink(custom()));
+  const browser = tab();
+  const failed = guardStore(refuses("QuotaExceededError"));
+  assert.deepEqual(restoreBrowserSession(failed, legacy.store), openSession(custom()));
+  assert.equal(legacy.raw(), encodeLink(custom()));
+  const store = guardStore(() => browser.store);
+  assert.deepEqual(restoreBrowserSession(store, legacy.store), openSession(custom()));
+  assert.equal(browser.raw(), encodeLink(custom()));
+  assert.equal(legacy.raw(), null);
+  const stale = tab(encodeLink(STARTER_SERIES));
+  assert.deepEqual(restoreBrowserSession(store, stale.store), openSession(custom()));
+  assert.equal(stale.raw(), null);
 });

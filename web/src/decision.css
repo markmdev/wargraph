@@ -383,7 +383,7 @@ h1 span {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 46px;
+  height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -426,10 +426,6 @@ h1 span {
   white-space: nowrap;
 }
 
-.slot-role i {
-  font-style: normal;
-}
-
 .slot-main {
   display: grid;
   gap: 3px;
@@ -447,6 +443,16 @@ h1 span {
   font-size: var(--fs-caption);
   line-height: 1;
   color: var(--text-3);
+}
+
+[data-move] .icon {
+  width: 14px;
+  height: 14px;
+  margin-left: 5px;
+  vertical-align: -3px;
+}
+[data-move]:is(:hover, :focus-visible) .icon {
+  color: var(--text);
 }
 
 .slot.set > * {
@@ -532,7 +538,7 @@ h1 span {
 @container (max-width: 250px) {
   .slot > *,
   .side.red .slot > * {
-    grid-template-columns: 14px 32px minmax(0, 1fr);
+    grid-template-columns: 24px 32px minmax(0, 1fr);
     gap: 7px;
     padding: 0 8px;
     text-align: left;
@@ -542,14 +548,23 @@ h1 span {
   .side.red .slot-main {
     order: 0;
   }
-  .slot-role i {
-    display: none;
+  .slot-role {
+    flex-direction: column;
+    gap: 2px;
+    color: var(--text-2);
+    font-size: var(--fs-micro);
   }
+  .side.red .slot-role { flex-direction: column; }
+  .slot-role .lane-long { display: none; }
+  .slot-role .lane-short { display: inline; }
   .slot .sigil {
     width: 32px;
     height: 32px;
   }
   .slot .nm {
+    overflow-x: clip;
+    line-height: 1.15;
+    text-overflow: ellipsis;
     font-size: var(--fs-title);
   }
   .slot .no-face {
@@ -695,4 +710,42 @@ h1 span {
   stroke-width: 4px;
   stroke-linejoin: round;
   paint-order: stroke;
+}
+
+.move-pick {
+  width: min(364px, calc(100vw - 32px));
+  padding: 8px 12px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+}
+.move-pick[open] {
+  animation: rise 160ms var(--ease-out);
+}
+.move-pick header, .move-pick > button, .move-pick > button > span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.move-pick header {
+  padding: 4px 0 12px 10px;
+}
+.move-pick .icon-btn, .move-pick > button > span:last-child {
+  margin-left: auto;
+}
+.move-pick > button {
+  width: 100%;
+  min-height: 52px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line-2);
+  font-weight: 600;
+}
+.move-pick > button > span:last-child {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 500;
+}
+.move-pick > button:hover, .move-pick > button:active {
+  background: var(--hover);
 }

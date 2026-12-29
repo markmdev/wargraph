@@ -127,12 +127,12 @@ test("the pin guard refuses a copy of an existing line and stops at six", () => 
 // WHY: Capture the desk's actual action handlers at the render boundary, including the guards behind disabled buttons.
 const surfaces: Record<string, string> = {
   "shell.ts": "export function mountShell(_, actions) { window.actions = actions } export function renderShell(view) { window.view = view }",
-  "board.ts": "export function mountBoard() {} export function renderBoard() {} ",
-  "pool.ts": "export function mountPool() {} export function resetPoolFilter() {}",
+  "board.ts": "export function openMove() {} export function mountBoard() {} export function renderBoard() {} ",
+  "pool.ts": "export function openPool() {} export function mountPool() {} export function resetPoolFilter() {}",
   "setup.ts": "export function mountSetup() {} export function openSetup() {}",
   "faces.ts": "export function watchPortraits() {}",
   "cost.ts": "export function mountCost() {} export function renderCost() {}",
-  "dossier-dialog.ts": "export function mountDossier() {} export function openDossier() {} export function closeDossier() {}",
+  "dossier-dialog.ts": "export function mountDossier() {} export function openDossier() {}",
   "evidence.ts": `
     export const isSection = s => s === "macro" || s === "pools", evidenceSection = () => window.section ?? null;
     export function openEvidence(_, s = "macro") { window.section = s }
@@ -154,20 +154,20 @@ let instance = 0;
 async function desk(hash = "", saved: string | null = encodeLink(STARTER_SERIES)) {
   const location = new URL(hash, "https://example.org/");
   const data = new Map(saved === null ? [] : [[SESSION_KEY, saved]]);
-  const sessionStorage = {
+  const localStorage = {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => data.set(key, value),
     removeItem: (key: string) => data.delete(key),
   };
   const handlers = new Map();
   const host = {
-    sessionStorage, location,
-    history: { replaceState: (_: unknown, __: string, url: string) => { location.href = new URL(url, location).href; } },
+    localStorage, sessionStorage: { getItem: () => null }, location,
+    history: { pushState() {}, replaceState: (_: unknown, __: string, url: string) => { location.href = new URL(url, location).href; } },
     addEventListener: (key: string, listener: Function) => handlers.set(key, listener),
     actions: null! as DeskActions, view: null! as DeskView,
-    raw: () => sessionStorage.getItem(SESSION_KEY),
-    saved: () => restoreSession(sessionStorage),
-    navigate(next: string) { location.hash = next; handlers.get("hashchange")(); },
+    raw: () => localStorage.getItem(SESSION_KEY),
+    saved: () => restoreSession(localStorage),
+    navigate(next: string) { location.hash = next; handlers.get("popstate")({ state: null }); },
     undo(key: "metaKey" | "ctrlKey") { handlers.get("keydown")({ [key]: true, key: "z", target: { closest: () => null }, preventDefault() {} }); },
   };
   Object.assign(globalThis, { window: host, document: { documentElement: { dataset: {} }, querySelector() {} } });
@@ -384,6 +384,6 @@ test("a pick the team barely plays costs today's comfort even when it saves next
   const kite = read("Kite");
   assert.ok(vantor.next > kite.next);
   assert.deepEqual([vantor.today, kite.today], ["4/5", "5/5"]);
-  assert.equal(vantor.line, "Today: 4/5 comfort · Next game: 17 vs 12");
+  assert.equal(vantor.line, "Today: 4/5 comfort · G4: 17 vs 12 projected");
   assert.equal(vantor.why, "Only 2 games on Vantor in top");
 });

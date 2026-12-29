@@ -83,7 +83,7 @@ test("the public page keeps the results and drops run internals", () => {
   for (const kept of ["Opponent Top-5 pick lift", "First Dragon by 14:00 Brier reduction", "Series depth on the holdout", "14-minute earned gold", "25 of 25 corruption fixtures behaved as required", "Release floor", "Both arms clear all 7 checks"]) {
     assert.ok(shown.includes(kept), kept);
   }
-  assert.ok(shown.includes("Zero GRID-trained weights ship to the browser."));
+  assert.match(shown, /no model weights trained on licensed games/i);
 });
 
 test("the public page opens on the results and the way to reproduce them, with every method note folded away", () => {

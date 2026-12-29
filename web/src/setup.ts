@@ -6,7 +6,8 @@ import { LEAGUE } from "./league.ts";
 import { createOwnSeries, EMPTY_POOLS, type OwnTeams } from "./own.ts";
 import { matches, readNames } from "./search.ts";
 import { isShowcase } from "./showcase.ts";
-import { glyph, ICON } from "./svg.ts";
+import { glyph, ICON, lane } from "./svg.ts";
+import { COMFORT_MEANING } from "./warroom.ts";
 import { sideLabel, type DeskActions, type DeskView } from "./view.ts";
 
 type Seat = "A" | "B";
@@ -36,6 +37,8 @@ const MOST_PLAYED = 4;
 const CELL_FACES = 5;
 
 let form: Form | null = null;
+let newDraft: Form | null = null;
+let edits: { source: OwnTeams["pools"]; form: Form } | null = null;
 
 const dialog = () => $<HTMLDialogElement>("dialog.setup");
 const copyPools = (pools: Readonly<Record<Role, readonly string[]>>): Record<Role, string[]> =>
@@ -79,7 +82,7 @@ function seatHeads(f: Form): string {
 }
 
 function poolRows(f: Form): string {
-  return seatHeads(f) + ROLES.map((role) => `<span class="row-name">${glyph(role, 12)}${ROLE_LABEL[role]}</span>${SEATS.map((seat) => cellButton(f, { kind: "pool", seat, role })).join("")}`).join("");
+  return seatHeads(f) + ROLES.map((role) => `<span class="row-name">${lane(role)}</span>${SEATS.map((seat) => cellButton(f, { kind: "pool", seat, role })).join("")}`).join("");
 }
 
 function playedRows(f: Form): string {
@@ -203,6 +206,8 @@ function submit(f: Form, actions: DeskActions) {
         }),
       }));
     }
+    if (!f.editing) newDraft = null;
+    edits = null;
     dialog().close();
   } catch (error) {
     if (!(error instanceof Error)) throw error;
@@ -219,8 +224,8 @@ function frame(f: Form): string {
       <div class="setup-main">
         <div class="pair">${name("A")}${name("B")}</div>
         ${f.editing ? "" : `<div class="pair">${sideChoice("side", `<span data-legend="side"></span>`, f.side)}${sideChoice("first", `<span data-legend="first"></span>`, f.firstPick)}</div>
-        <section><h3>Games already played</h3>${choice("count", "How many", counts, "0")}<div class="played-list"></div></section>`}
-        <section><h3>Comfort pools <small>Optional</small></h3><p class="lead">The champions each player is ready to play. Comfort on the board means a champion you put here.</p><div class="matrix pools"></div></section>
+        <section><h3>Games already played</h3>${choice("count", "How many", counts, String(f.played.length))}<div class="played-list"></div></section>`}
+        <section><h3>Comfort pools <small>Optional</small></h3><p class="lead">${COMFORT_MEANING}</p><div class="matrix pools"></div></section>
       </div>
       <section class="setup-pick" aria-label="Choose champions">
         <header><h3></h3><button type="button" class="btn small" data-action="done-picking">Done</button></header>
@@ -229,14 +234,15 @@ function frame(f: Form): string {
         <div class="setup-grid"></div>
       </section>
     </div>
-    <footer>${f.editing ? "" : `<button type="button" class="btn quiet" data-action="example">Use synthetic backtest example</button>`}<p class="setup-error" role="alert"></p><button type="submit" class="btn primary" data-testid="start-series">${f.editing ? "Save" : "Start Game 1"}</button></footer>
+    <footer><p class="setup-error" role="alert"></p><button type="submit" class="btn primary" data-testid="start-series">${f.editing ? "Save" : "Start Game 1"}</button></footer>
   </form>`;
 }
 
 export function openSetup(view: DeskView, editing: boolean) {
   const { series } = view;
   const own = editing || !isShowcase(series) ? series.pools : undefined;
-  form = {
+  const saved = editing ? (edits && edits.source === own ? edits.form : null) : newDraft;
+  form = saved ?? {
     editing,
     names: { A: own ? (series.nameA ?? "") : "", B: own ? (series.nameB ?? "") : "" },
     pools: { A: copyPools(own?.teamA ?? EMPTY_POOLS), B: copyPools(own?.teamB ?? EMPTY_POOLS) },
@@ -245,6 +251,9 @@ export function openSetup(view: DeskView, editing: boolean) {
     played: [],
     cell: { kind: "pool", seat: "A", role: "TOP" },
   };
+  if (editing && own) edits = { source: own, form };
+  if (!editing) newDraft = form;
+  dialog().dataset.editing = String(editing);
   dialog().innerHTML = frame(form);
   showPicker(false);
   render(form);
@@ -279,6 +288,7 @@ export function mountSetup(actions: DeskActions) {
     if (form) showPicker(sheet.classList.contains("picking"));
   });
   sheet.addEventListener("close", () => {
+    if (sheet.open) return;
     form = null;
     sheet.innerHTML = "";
   });
@@ -339,10 +349,6 @@ export function mountSetup(actions: DeskActions) {
     if (action === "done-picking") {
       showPicker(false);
       $<HTMLElement>(`[data-cell="${cellKey(form.cell)}"]`).focus();
-    }
-    if (action === "example") {
-      sheet.close();
-      actions.loadExample("synthetic");
     }
     if (action === "close-setup" || el === sheet) sheet.close();
   });

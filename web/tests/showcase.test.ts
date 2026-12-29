@@ -15,7 +15,7 @@ const view = buildView(buildWorld(), { series: SHOWCASE_SERIES, line: null, game
 test("a first visit opens on real champions at Game 3, tied, with the coach to pick", () => {
   assert.equal(openSession().series, SHOWCASE_SERIES);
   assert.deepEqual([view.room.game.number, score(SHOWCASE_SERIES), view.step?.kind, view.step?.side, view.room.us], [3, [1, 1], "pick", "blue", "blue"]);
-  assert.equal(resultLine(view), "Today: 1/2 comfort · Next game: 15 vs 8");
+  assert.equal(resultLine(view), "Today: 1/2 comfort · G4: 15 vs 8 left so far");
 });
 
 test("the showcase shows no odds and says its pools and results are made up", () => {

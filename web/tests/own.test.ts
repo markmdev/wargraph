@@ -6,11 +6,12 @@ import { LEAGUE, portraitUrl } from "../src/league.ts";
 import { decodeLink, encodeLink } from "../src/link.ts";
 import { RIOT_NOTICE } from "../src/notice.ts";
 import { createOwnSeries, editOwnTeams, EMPTY_POOLS, type EarlierGame, type OwnSeries } from "../src/own.ts";
+import { previewPick } from "../src/pool-fit.ts";
 import { score, vault, type RolePools } from "../src/scenario.ts";
 import { bestOpen, matches, readNames } from "../src/search.ts";
-import { applyAction, lockGame, pinLine, STARTER_SERIES, undoAction, type SeriesState } from "../src/series.ts";
+import { applyAction, lockGame, movePick, pinLine, STARTER_SERIES, undoAction, type SeriesState } from "../src/series.ts";
 import { buildView, resultLine, seriesStatus } from "../src/view.ts";
-import { buildWorld, comfortLeft, offComfort } from "../src/warroom.ts";
+import { buildWorld, comfortLeft, lineCost, offComfort } from "../src/warroom.ts";
 
 const world = buildWorld();
 const pool = (text: string): RolePools => {
@@ -62,7 +63,7 @@ test("a pasted list reads commas and new lines and reports what it can't find", 
 test("a pool nobody entered is unknown, never zero", () => {
   const series = play(own({ earlier: [], pools: { teamA: { ...EMPTY_POOLS, MID: ["Ahri", "Azir"] }, teamB: EMPTY_POOLS } }), BANS);
   const v = look(series);
-  assert.equal(resultLine(v), "Next game: 2 left");
+  assert.equal(resultLine(v), "G2: 2 left so far");
   const other = look(play(pinLine(series), ["Ahri"]));
   const { body } = buildDossier(other.room, other.current, other.lines.slice(1));
   assert.match(body, /<th>Mid<\/th><td>Azir<\/td><td><em>not entered<\/em><\/td>/);
@@ -72,7 +73,7 @@ test("a pool nobody entered is unknown, never zero", () => {
   const spent = look(own({ pools: { teamA: { ...EMPTY_POOLS, MID: ["Azir"] }, teamB: EMPTY_POOLS } }));
   assert.match(buildDossier(spent.room, spent.current).body, /<th>Mid<\/th><td><em>none left<\/em>/);
   const theirs = look(own({ earlier: [], pools: { teamA: EMPTY_POOLS, teamB: { ...EMPTY_POOLS, MID: ["Ahri", "Azir"] } } }));
-  assert.equal(resultLine(theirs), "Next game: opponent 2 left");
+  assert.equal(resultLine(theirs), "G2: opponent 2 left so far");
 });
 
 const decider = () => {
@@ -126,7 +127,7 @@ test("earlier games are refused with a reason a coach can fix", () => {
 test("comfort means the pool the coach entered, and an unentered role judges nothing", () => {
   const series = play(own(), [...BANS, "Aatrox", "Nocturne", "Yasuo", "Garen", "Ahri"]);
   const v = look(series);
-  assert.equal(resultLine(v), "Today: 2/3 comfort · Next game: 4 vs 2");
+  assert.equal(resultLine(v), "Today: 2/3 comfort · G4: 4 vs 2 left so far");
   const marks = Object.fromEntries(v.current.actions.filter((a) => a.kind === "pick").map((a) => [a.champion, offComfort(v.room, a)]));
   assert.deepEqual(marks, { Aatrox: null, Nocturne: null, Yasuo: "Not in pool", Garen: "Not in pool", Ahri: null });
   const bare = look(play(own({ pools: { teamA: { ...EMPTY_POOLS, MID: MINE.MID }, teamB: EMPTY_POOLS } }), [...BANS, "Aatrox"]));
@@ -182,4 +183,54 @@ test("teams and pools can be corrected mid-draft without touching the draft", ()
   assert.deepEqual(look(fixed).current.pools.next?.cells.TOP.us, ["Garen"]);
   assert.throws(() => editOwnTeams(series, { pools: { teamA: { ...MINE, TOP: ["Nobody"] }, teamB: THEIRS } }), /Nobody is not a champion/);
   assert.throws(() => editOwnTeams(STARTER_SERIES, { pools: { teamA: MINE, teamB: THEIRS } }), /own series/);
+});
+
+test("a flex move trades roles only on the same team, surviving links, pins and the game lock", () => {
+  const names = [...BANS, "Aatrox", "Syndra", "Hwei", "Garen", "Ahri", "Zeri", "Sett", "Bard", "Lulu", "Zac", "Milio", "Ezreal", "Rakan", "Sion"];
+  const partial = play(own(), names.slice(0, 8));
+  const moved = movePick(partial, 7, "SUP");
+  assert.equal(moved.game!.actions[7].role, "SUP");
+  assert.throws(() => movePick(partial, 0, "SUP"));
+  const full = pinLine(play(partial, names.slice(8)));
+  const switched = movePick(full, 8, "MID");
+  const read = decodeLink(encodeLink(lockGame(switched, switched.teamA)));
+  assert.ok(read.ok);
+  const locked = read.series.finishedGames[2];
+  assert.deepEqual(locked.actions.map((a) => a.champion), names);
+  assert.deepEqual(locked.pinnedLines![0].actions, full.game!.actions);
+  assert.deepEqual(locked.actions, full.game!.actions.map((a, i) => i === 7 ? { ...a, role: "SUP" } : i === 8 ? { ...a, role: "MID" } : a));
+});
+
+test("a cost preview counts a flex once per team, removes it from every affected role, and leaves the draft untouched", () => {
+  const pools = { teamA: { ...MINE, SUP: ["Ahri", "Rakan"] }, teamB: { ...THEIRS, MID: ["Ahri", "Aurora"] } };
+  const series = play(own({ pools }), BANS);
+  const before = encodeLink(series);
+  const v = look(series);
+  const preview = previewPick(v, "Ahri", "SUP")!;
+  assert.equal(encodeLink(series), before);
+  assert.deepEqual(preview, look(applyAction(series, "Ahri", "SUP")).current.pools.next);
+  for (const team of ["us", "them"] as const) {
+    assert.equal(comfortLeft(preview, team).length, comfortLeft(v.current.pools.next, team).length - 1);
+    for (const role of ROLES) assert.ok(!preview.cells[role][team].includes("Ahri"));
+  }
+  assert.equal(previewPick(look(own()), "Ahri"), null);
+  assert.equal(previewPick(look(play(decider(), ["Akali", "Fiora", "Yuumi", "Quinn", "Ivern", "Bard"])), "Ahri"), null);
+  assert.equal(previewPick({ ...v, editable: false }, "Ahri"), null);
+});
+
+test("the last step settles a ceiling and shorter pins never earn a gain in either direction", () => {
+  const almost = play(own(), [...BANS, "Aatrox", "Nocturne", "Yasuo", "Garen", "Ahri", "Zeri", "Sett", "Bard", "Lulu", "Zac", "Milio", "Ezreal", "Rakan"]);
+  const { room, current, lines: [, pin] } = look(applyAction(pinLine(almost), "Sion"));
+  assert.equal(pin.pools.next?.basis, "so far");
+  assert.equal(current.pools.next?.basis, "final");
+  assert.equal(look(almost, 1).current.pools.next?.basis, "final");
+  for (const [a, b] of [[current, pin], [pin, current]]) {
+    const cost = lineCost(room, a, b);
+    assert.deepEqual([cost.delta.usLeft, cost.delta.themLeft], [null, null]);
+    assert.deepEqual([cost.selected.usSpent, cost.alternative.themLost], [[], []]);
+    const { document } = buildDossier(room, a, [b]);
+    assert.match(document, /1 step (behind|ahead)/);
+    assert.match(document, /left so far/);
+    assert.doesNotMatch(document, /spends|loses/);
+  }
 });

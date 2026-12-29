@@ -7,6 +7,10 @@ import { fitPolicy, openRoles, predictPick, teamRate, type Candidate, type Polic
 import { futureGames, PATCH, score, seriesTeamName, sideTeam, type CurrentGame, type FinishedGame, type PinnedLine, type RolePools, type SeriesState } from "./scenario.ts";
 
 export const COMFORT_GAMES = 10;
+export const COMFORT_MEANING = "Comfort picks are the champions in each player's pool.";
+export const comfortMeaning = (room: Room) => room.record
+  ? `Comfort picks have at least ${COMFORT_GAMES} games in the role.`
+  : COMFORT_MEANING;
 
 export interface World {
   history: History;
@@ -151,6 +155,7 @@ export interface PoolCell {
 }
 
 export interface PoolColumn {
+  basis: "so far" | "projected" | "final";
   game: number;
   conditional: boolean;
   cells: Record<Role, PoolCell>;
@@ -161,9 +166,10 @@ export interface Pools {
   next: PoolColumn | null;
 }
 
-function pools(room: Room, prefix: readonly Action[], completed: readonly Action[]): Pools {
+export function pools(room: Room, prefix: readonly Action[], completed: readonly Action[]): Pools {
   const { series: s, game } = room;
   const column = (game: number, conditional: boolean, gone: Set<string>): PoolColumn => ({
+    basis: room.picksOnly || prefix.length === DRAFT_ORDER.length ? "final" : completed.length > prefix.length ? "projected" : "so far",
     game,
     conditional,
     cells: Object.fromEntries(ROLES.map((r) => [r, { us: room.pools.us[r].filter((n) => !gone.has(n)), them: room.pools.them[r].filter((n) => !gone.has(n)) }])) as Record<Role, PoolCell>,
@@ -174,6 +180,8 @@ function pools(room: Room, prefix: readonly Action[], completed: readonly Action
     next: next ? column(next.number, next.conditional, new Set([...room.locks, ...picksOf(completed).map((a) => a.champion)])) : null,
   };
 }
+
+export const leftLabel = ({ basis }: PoolColumn) => basis === "final" ? "left" : basis === "projected" ? "projected" : "left so far";
 
 export interface LineEval {
   letter: string | null;
@@ -247,6 +255,12 @@ export interface CostSide {
   dragon: [number, number] | null;
 }
 
+export function stepGap(line: LineEval, reference: LineEval): string {
+  const gap = line.actions.length - reference.actions.length;
+  const n = Math.abs(gap);
+  return gap ? `${n} step${n === 1 ? "" : "s"} ${gap < 0 ? "behind" : "ahead"}` : "";
+}
+
 export interface LineCost {
   game: number | null;
   conditional: boolean;
@@ -266,6 +280,7 @@ export const knownLeft = (room: Room, column: PoolColumn, team: "us" | "them") =
 
 export function lineCost(room: Room, selected: LineEval, alternative: LineEval): LineCost {
   const us = room.us;
+  const comparable = selected.actions.length === alternative.actions.length;
   const side = (e: LineEval, against: LineEval): CostSide => {
     const usLeft = comfortLeft(e.pools.next, "us");
     const themLeft = comfortLeft(e.pools.next, "them");
@@ -273,9 +288,9 @@ export function lineCost(room: Room, selected: LineEval, alternative: LineEval):
       eval: e,
       reply: e.projection.response,
       usLeft,
-      usSpent: comfortLeft(against.pools.next, "us").filter((n) => !usLeft.includes(n)),
+      usSpent: comparable ? comfortLeft(against.pools.next, "us").filter((n) => !usLeft.includes(n)) : [],
       themLeft,
-      themLost: comfortLeft(against.pools.next, "them").filter((n) => !themLeft.includes(n)),
+      themLost: comparable ? comfortLeft(against.pools.next, "them").filter((n) => !themLeft.includes(n)) : [],
       dragon: e.macro?.bands ? e.macro.bands[us] : null,
     };
   };
@@ -288,10 +303,10 @@ export function lineCost(room: Room, selected: LineEval, alternative: LineEval):
     selected: a,
     alternative: b,
     delta: {
-      usLeft: next ? a.usLeft.length - b.usLeft.length : null,
-      themLeft: next ? a.themLeft.length - b.themLeft.length : null,
-      firstDragonPP: selected.macro?.rates && alternative.macro?.rates ? 100 * (selected.macro.rates[us] - alternative.macro.rates[us]) : null,
-      gold14: selected.macro?.gold && alternative.macro?.gold ? selected.macro.gold.median[14] - alternative.macro.gold.median[14] : null,
+      usLeft: comparable && next ? a.usLeft.length - b.usLeft.length : null,
+      themLeft: comparable && next ? a.themLeft.length - b.themLeft.length : null,
+      firstDragonPP: comparable && selected.macro?.rates && alternative.macro?.rates ? 100 * (selected.macro.rates[us] - alternative.macro.rates[us]) : null,
+      gold14: comparable && selected.macro?.gold && alternative.macro?.gold ? selected.macro.gold.median[14] - alternative.macro.gold.median[14] : null,
     },
   };
 }

@@ -237,6 +237,7 @@ export function scorecardHtml(d: Scorecard, reproduce = ""): string {
       <p class="engine">${esc(`Every number on this page comes from an invented ${int(d.ingest.series_attempted)}-series pack (invented leagues, teams, champions and dates) with a signal planted on purpose. None is a result on real games.`)}</p>
       <p class="summary" data-testid="verdict"><b>${esc(gateLine(gates, "model and data checks"))}</b>${d.gates.every((g) => g.pass) ? " The pipeline recovered the planted signal and refused every planted corruption." : ""}</p>
       <div class="kpis">${kpis}</div>
+      <a class="cta" href="/#synthetic">Open synthetic draft example</a>
     </section>`;
   const missedGates = gates.some((g) => !g.pass);
   const floorMissed = !d.coach_fork.mutually_exclusive || Object.values(d.coach_fork.arms).some((arm) => Object.values(arm).some((ok) => !ok));
@@ -307,13 +308,13 @@ ${fold("split", "Temporal holdout", `${split.holdout} series held out`, `
         <div><dt>Run</dt><dd>${d.ingest.wall_seconds} s · ${d.ingest.peak_rss_gib} GiB peak memory · ${d.ingest.disk_gib} GiB added disk</dd></div>` : ""}
       </dl>
       <p class="summary">${d.fixtures.passed} of ${d.fixtures.total} corruption fixtures behaved as required.</p>
-      <ul class="plain two-up">${d.fixtures.cases.map((c) => `<li>${esc(FIXTURES[c] ?? c)}</li>`).join("")}</ul>`, d.fixtures.passed < d.fixtures.total)}${fold("floor", `${real ? "GRID data release floor" : "Release floor"}`, floorMissed ? "A check failed" : "All checks clear", `
+      <ul class="plain two-up">${d.fixtures.cases.map((c) => `<li>${esc(FIXTURES[c] ?? c)}</li>`).join("")}</ul>`, d.fixtures.passed < d.fixtures.total)}${fold("floor", `${real ? "Licensed data release floor" : "Release floor"}`, floorMissed ? "A check failed" : "All checks clear", `
       <p class="note">Every number here is an aggregate over the whole holdout. The one coach-facing comparison (blue tempo edge vs red tempo edge, First Dragon by 14:00) is shown to judges only, as 25-wide game bands and 5-point rate bands, and only if both arms clear every check below.</p>
       ${floorCheck(d)}
       <ul class="rules">
         <li>Counts bucketed ${d.release_floor.n_bucket} wide, rates in ${d.release_floor.rate_band_pp}-point bands, intervals rounded outwards.</li>
         <li>No exact numerators, overlapping cuts, per-match rows, team or player names, trained weights or shrinkage values on any surface.</li>
-        <li>The public draft desk runs on invented teams and separately fitted synthetic parameters. Zero GRID-trained weights ship to the browser.</li>
+        <li>The backtest example uses invented teams and separately fitted synthetic parameters. No model weights trained on licensed games ship to the browser.</li>
         <li>Exact late-series receipts exist only on your own machine: <code>uv --directory engine run --offline wargraph local --pack &lt;path&gt;</code>, loopback only.</li>
         <li>Rounding is not differential privacy. These are engineering floors, not licence terms.</li>
       </ul>`, floorMissed)}${fold("method", "Method and limits", "How each model works and what it can’t say", `${real ? "" : `

@@ -17,18 +17,18 @@ Made for the Cloud9 × JetBrains Hackathon.
 ![Setting up a series: two earlier games with their picks and winners, then a comfort pool for each role](docs/screens/setup.png)
 
 1. **Start your draft.** Name both teams, then choose your side and who picks first. If the series is under way, start at Game 2, 3, 4 or 5 and enter the earlier games' picks and winners. Those champions are locked and the score carries over.
-2. **Add comfort pools.** For each role, tap champions or paste a list such as `Ahri, Azir, Orianna`. On your own series, comfort means "in the pool you entered".
-3. **Draft.** Press `/`, type a few letters and press Enter. The search clears, ready for the next step. Arrow keys move between matches. A pick from outside the pool is marked on the board.
-4. **Compare.** Pin a line, undo, and try another. Each row shows comfort today and what is left next game. **Pools by game** lists the champions by role, and **Prep dossier** prints or downloads the comparison.
+2. **Add comfort pools.** For each role, tap champions or paste a list such as `Ahri, Azir, Orianna`. Comfort picks are the champions in each player's pool.
+3. **Draft.** Hover a champion or press `/` and type a name to preview its cost. Arrow keys move between matches. Press Enter to commit. On a phone, tap a champion to preview a pick and tap again to confirm it. Select a filled slot to move or swap roles without changing pick order.
+4. **Compare.** Pin a line, undo, and try another. Each row shows comfort today and what is left so far for the next game. The desk compares gains and losses only at the same draft step. **Pools by game** lists the champions by role, and **Prep dossier** prints or downloads the comparison.
 5. **Lock the game** and choose the winner. All ten picks leave both pools, bans expire, and the next draft opens. First to three wins.
 
 <img src="docs/screens/draft-phone.png" alt="The same draft on a phone, with the result line in the bottom bar" width="280">
 
 **Your series contains only what you enter.** It uses the real champion list, and it never shows odds, a First Dragon estimate or a predicted reply, because the desk has no real match data to support one. A pool you leave empty reads "Not entered", never zero.
 
-The **synthetic backtest example** in the matchup menu has invented teams, champions and match histories. That is where to see projected drafts, First Dragon ranges and gold curves. When a draft there has too few similar games, the desk names the reason instead of showing a number.
+The **synthetic backtest example** on the Backtest page and in the matchup menu has invented teams, champions and match histories. That is where to see projected drafts, First Dragon ranges and gold curves. When a draft there has too few similar games, the desk names the reason instead of showing a number.
 
-Reloading the tab keeps your draft. **Copy link** shares the whole series, and whoever opens it sees a read-only copy they can choose to edit. In the matchup menu you can edit teams and pools, or swap sides and first pick before a game's first step. Select a finished game to review it, or **Reopen** the latest one.
+Your latest series reopens in this browser. **Copy link** shares the whole series, and whoever opens it sees a read-only copy they can choose to edit. In the matchup menu you can edit teams and pools, or swap sides and first pick before a game's first step. Select a finished game to review it, or **Reopen** the latest one.
 
 ## How JetBrains tools built this
 
