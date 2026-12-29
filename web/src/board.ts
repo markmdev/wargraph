@@ -85,11 +85,11 @@ function sideColumn(view: DeskView, side: Side): string {
     const pick = picks[at];
     const isSet = pick !== undefined && pick.i < set;
     const thin = isSet ? offComfort(room, pick.a) : null;
-    const status = isSet ? (room.picksOnly ? "" : `Pick ${at + 1}${editable ? ICON.swap : ""}`) : lit ? "Picking now" : pick ? "Projected" : "";
+    const status = isSet ? (room.picksOnly ? "" : `Pick ${at + 1}${view.canMove ? ICON.swap : ""}`) : lit ? "Picking now" : pick ? "Projected" : "";
     const name = pick ? esc(pick.a.champion) : "Open";
     const body = `${tag}${pick ? face(pick.a.champion, 38) : NO_FACE}<span class="slot-main"><b class="nm">${name}</b><small>${thin ? `<span class="when">${status}</span>` : status}${thin ? `<em class="thin">${esc(thin)}</em>` : ""}</small></span>`;
     const label = pick ? `Pick ${ROLE_LABEL[role]} now, projected ${name}` : `Pick ${ROLE_LABEL[role]} now`;
-    const content = isSet && editable
+    const content = isSet && view.canMove
       ? `<button type="button" data-move="${pick.i}" aria-label="Move ${name} from ${ROLE_LABEL[role]}" title="Move or swap ${name}">${body}</button>`
       : picking && !isSet ? `<button type="button" data-target="${role}" aria-label="${label}">${body}</button>` : `<div>${body}</div>`;
     return `<li class="slot ${isSet ? "set" : "ghost"}${pick ? "" : " empty"}${lit ? " lit" : ""}"${pick ? ` data-step="${pick.i}"` : ""}>${content}</li>`;
@@ -141,7 +141,7 @@ export function openMove(view: DeskView, index: number) {
   const dialog = $<HTMLDialogElement>("dialog.move-pick");
   const { actions: picks } = view.current;
   const from = picks[index];
-  if (!view.editable || from?.kind !== "pick") return;
+  if (!view.canMove || from?.kind !== "pick") return;
   dialog.dataset.index = String(index);
   const choices = ROLES.filter((role) => role !== from.role).map((role) => {
     const other = picks.find((a) => a.side === from.side && a.role === role);

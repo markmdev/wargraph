@@ -134,7 +134,7 @@ function say(button?: HTMLButtonElement) {
   const enter = marked && step ? `Enter ${step.kind === "ban" ? "bans" : "picks"} ${marked}` : "";
   const stat = $(".pool-stat");
   stat.classList.toggle("show-cost", !!preview);
-  if (armed) stat.textContent = `Tap ${name} again to pick`;
+  if (armed) stat.textContent = `Tap ${name} again to pick${phone() ? "" : ` · ${preview}`}`;
   else if (preview && !phone()) stat.textContent = `${name === marked ? enter : name} · ${preview}`;
   else stat.textContent = enter || out || caption;
 }
@@ -278,11 +278,18 @@ export function mountPool(actions: DeskActions) {
   media.addEventListener("change", dock);
   dock();
 
+  // WHY: WebKit can report a touch as a mouse click after a touch pointerdown.
+  let touch = false;
+  pool.addEventListener("pointerdown", (ev) => {
+    touch = ev.pointerType === "touch";
+  });
   pool.addEventListener("click", (ev) => {
+    const tap = ev.pointerType === "touch" || (ev.detail > 0 && (touch || phone()));
+    touch = false;
     const el = ev.target as HTMLElement;
     const tile = el.closest<HTMLButtonElement>(".tile");
     if (tile && !tile.disabled) {
-      if (phone() && ev.detail && step?.kind === "pick" && last?.current.pools.next && fit && (hasPool(last.room, "us") || hasPool(last.room, "them")) && tile !== armed) {
+      if (tap && step?.kind === "pick" && last?.current.pools.next && fit && (hasPool(last.room, "us") || hasPool(last.room, "them")) && tile !== armed) {
         armed?.classList.remove("armed");
         armed = tile;
         armed.classList.add("armed");

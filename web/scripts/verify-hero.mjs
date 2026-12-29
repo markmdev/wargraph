@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { walkBrokenLink, walkCoach, walkOnePool, walkShowcase, walkSteady } from "./coach-walk.mjs";
+import { checkLaneVisibility, checkTouchPick, walkBrokenLink, walkCoach, walkOnePool, walkShowcase, walkSteady } from "./coach-walk.mjs";
 import { serve } from "./serve.mjs";
 import { measure, watchClick, watchMotion } from "./measure.mjs";
 
@@ -433,6 +433,21 @@ let browser;
 let passed = 0;
 try {
   browser = await chromium.launch();
+  const tablet = await browser.newPage({ viewport: { width: 1180, height: 820 }, hasTouch: true, reducedMotion: "reduce" });
+  await tablet.route(PORTRAITS, (route) => route.fulfill({ contentType: "image/svg+xml", body: FACE }));
+  await tablet.goto(`http://127.0.0.1:${port}`);
+  await checkTouchPick(tablet);
+  await tablet.getByTestId("pin-line").tap();
+  await tablet.getByTestId("undo").tap();
+  await tablet.locator('.grid .tile[data-champ="Ezreal"]').click();
+  assert.equal(await tablet.locator(".comfort-table .different").count(), 2);
+  for (const [width, height] of sizes) {
+    if (width <= 900) continue;
+    await tablet.setViewportSize({ width, height });
+    await checkLaneVisibility(tablet);
+  }
+  await tablet.close();
+  console.log("PASS · landscape touch preview and desktop lane visibility");
   const results = await Promise.all(sizes.map(async ([width, height]) => {
     const phone = width === 390;
     const context = await browser.newContext({

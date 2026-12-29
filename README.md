@@ -1,6 +1,6 @@
 # WARGRAPH
 
-![The draft desk at Game 3, tied 1–1. Below the board, one row shows comfort picks today beside what the draft leaves both teams for Game 4, then the champions left in each role](docs/screens/draft-desk.png)
+![Game 3, tied 1–1. Picking Ezreal or Taliyah leaves the same total so far for Game 4, but changes the Mid and Bot pools.](docs/screens/draft-desk.png)
 
 **WARGRAPH shows a League of Legends coach what a pick costs in the next game.** It is built for Cloud9's League coaching staff as they prepare a Fearless best of five, where every champion either team picks is gone for the rest of the series.
 
@@ -18,11 +18,11 @@ Made for the Cloud9 × JetBrains Hackathon.
 
 1. **Start your draft.** Name both teams, then choose your side and who picks first. If the series is under way, start at Game 2, 3, 4 or 5 and enter the earlier games' picks and winners. Those champions are locked and the score carries over.
 2. **Add comfort pools.** For each role, tap champions or paste a list such as `Ahri, Azir, Orianna`. Comfort picks are the champions in each player's pool.
-3. **Draft.** Hover a champion or press `/` and type a name to preview its cost. Arrow keys move between matches. Press Enter to commit. On a phone, tap a champion to preview a pick and tap again to confirm it. Select a filled slot to move or swap roles without changing pick order.
+3. **Draft.** Hover a champion or press `/` and type a name to preview its cost. Arrow keys move between matches. Press Enter to commit. On a touchscreen, tap once to preview the next-game cost and again to confirm the pick. Select a filled slot on the current draft to move or swap roles without changing pick order.
 4. **Compare.** Pin a line, undo, and try another. Each row shows comfort today and what is left so far for the next game. The desk compares gains and losses only at the same draft step. **Pools by game** lists the champions by role, and **Prep dossier** prints or downloads the comparison.
 5. **Lock the game** and choose the winner. All ten picks leave both pools, bans expire, and the next draft opens. First to three wins.
 
-<img src="docs/screens/draft-phone.png" alt="The same draft on a phone, with the result line in the bottom bar" width="280">
+<img src="docs/screens/draft-phone.png" alt="The opening draft on a phone, with the result line in the bottom bar" width="280">
 
 **Your series contains only what you enter.** It uses the real champion list, and it never shows odds, a First Dragon estimate or a predicted reply, because the desk has no real match data to support one. A pool you leave empty reads "Not entered", never zero.
 
@@ -66,7 +66,7 @@ npm --prefix web test
 npm --prefix web run verify
 ```
 
-Run `npm --prefix web run dev` to try the desk locally. `npm --prefix web run verify` builds the site and checks the desk and Backtest page in headless Chromium at 1440×900, 1280×800 and 390×844. It checks layout, click feedback, reduced motion and loading errors. It drafts the opening example through all 20 steps, the synthetic example through a Game 5 finish, and a coach's own series from setup with two earlier games through a locked Game 3. The board and champion pool must stay in place from step to step. Champion portraits are stubbed, and blocked on the phone run to check the lettered fallback. Use `npm --prefix web run verify -- --no-build` to check an existing `web/dist`. Set `PLAYWRIGHT_PATH` to a Playwright module entry point to use an external installation.
+Run `npm --prefix web run dev` to try the desk locally. `npm --prefix web run verify` builds the site and checks the desk and Backtest page in headless Chromium at 1440×900, 1280×800 and 390×844. It checks touch picks at 1180×820 as well as layout, click feedback, reduced motion and loading errors. It drafts the opening example through all 20 steps, the synthetic example through a Game 5 finish, and a coach's own series from setup with two earlier games through a locked Game 3. The board and champion pool must stay in place from step to step. Champion portraits are stubbed, and blocked on the phone run to check the lettered fallback. Use `npm --prefix web run verify -- --no-build` to check an existing `web/dist`. Set `PLAYWRIGHT_PATH` to a Playwright module entry point to use an external installation.
 
 Run `npm --prefix worker test` for the worker tests.
 

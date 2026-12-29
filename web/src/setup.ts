@@ -22,6 +22,7 @@ interface Played {
 
 interface Form {
   editing: boolean;
+  source: OwnTeams["pools"] | undefined;
   names: Record<Seat, string>;
   pools: Record<Seat, Record<Role, string[]>>;
   side: Side;
@@ -38,7 +39,12 @@ const CELL_FACES = 5;
 
 let form: Form | null = null;
 let newDraft: Form | null = null;
-let edits: { source: OwnTeams["pools"]; form: Form } | null = null;
+let edits: Form | null = null;
+
+function remember(f: Form) {
+  if (f.editing) edits = f;
+  else newDraft = f;
+}
 
 const dialog = () => $<HTMLDialogElement>("dialog.setup");
 const copyPools = (pools: Readonly<Record<Role, readonly string[]>>): Record<Role, string[]> =>
@@ -114,6 +120,7 @@ function add(f: Form, name: string): string | null {
   if (chosen(f).includes(name)) return null;
   if (cell.kind === "pool") {
     f.pools[cell.seat][cell.role].push(name);
+    remember(f);
     return null;
   }
   const slots = f.played[cell.game].picks[cell.seat];
@@ -121,6 +128,7 @@ function add(f: Form, name: string): string | null {
   const free = nextSlot(slots);
   if (free < 0) return "All five picks are in";
   slots[free] = name;
+  remember(f);
   return null;
 }
 
@@ -132,6 +140,7 @@ function toggle(f: Form, name: string): string | null {
     const slots = f.played[cell.game].picks[cell.seat];
     slots[slots.indexOf(name)] = null;
   }
+  remember(f);
   return null;
 }
 
@@ -241,9 +250,10 @@ function frame(f: Form): string {
 export function openSetup(view: DeskView, editing: boolean) {
   const { series } = view;
   const own = editing || !isShowcase(series) ? series.pools : undefined;
-  const saved = editing ? (edits && edits.source === own ? edits.form : null) : newDraft;
-  form = saved ?? {
+  const saved = editing ? edits : newDraft;
+  form = saved && saved.source === series.pools ? saved : {
     editing,
+    source: series.pools,
     names: { A: own ? (series.nameA ?? "") : "", B: own ? (series.nameB ?? "") : "" },
     pools: { A: copyPools(own?.teamA ?? EMPTY_POOLS), B: copyPools(own?.teamB ?? EMPTY_POOLS) },
     side: "blue",
@@ -251,8 +261,6 @@ export function openSetup(view: DeskView, editing: boolean) {
     played: [],
     cell: { kind: "pool", seat: "A", role: "TOP" },
   };
-  if (editing && own) edits = { source: own, form };
-  if (!editing) newDraft = form;
   dialog().dataset.editing = String(editing);
   dialog().innerHTML = frame(form);
   showPicker(false);
@@ -267,6 +275,7 @@ function showPicker(on: boolean) {
 }
 
 function onChange(f: Form, input: HTMLInputElement) {
+  remember(f);
   const [field, at] = input.name.split(".");
   const side: Side = input.value === "red" ? "red" : "blue";
   if (field === "side" && at === undefined) f.side = side;
@@ -307,6 +316,7 @@ export function mountSetup(actions: DeskActions) {
     if (input.name !== "nameA" && input.name !== "nameB") return;
     const seat: Seat = input.name === "nameA" ? "A" : "B";
     form.names[seat] = input.value;
+    remember(form);
     for (const el of $$<HTMLElement>(`[data-name="${seat}"]`, sheet)) el.textContent = teamName(form, seat);
     renderPicker(form);
   });

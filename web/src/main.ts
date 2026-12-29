@@ -180,9 +180,9 @@ const actions: DeskActions = {
     commit(applyAction(drafting(), champion, picked), own.line ? info(`Continuing from line ${own.line}`) : null);
   },
   move(index, role) {
-    if (!view.editable || view.current.actions[index]?.kind !== "pick") return;
+    if (!view.canMove || view.current.actions[index]?.kind !== "pick") return;
     resetPoolFilter();
-    commit(movePick(drafting(), index, role));
+    commit(movePick(own.series, index, role));
   },
   target(role) {
     if (!view.editable) return;
@@ -365,7 +365,7 @@ window.addEventListener("popstate", (event) => {
     const panel = $<HTMLDialogElement>("dialog[open]");
     if (panel) panel.close();
     const link = readLink();
-    if (!state?.desk || state.shared !== shared()) {
+    if (!state?.desk || state.shared || shared()) {
       ui.broken = applyLink(link);
       ui.notice = null;
     }

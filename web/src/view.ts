@@ -31,6 +31,7 @@ export interface DeskView {
   editable: boolean;
   assignable: boolean;
   canReopen: boolean;
+  canMove: boolean;
   pinBlocked: string | null;
   target: Role | null;
   notice: Notice | null;
@@ -116,6 +117,7 @@ export function buildView(world: World, input: ViewInput): DeskView {
     shared: input.shared,
     editable,
     assignable: editable && room.game.actions.length === 0 && series.pinnedLines.length === 0,
+    canMove: editable && input.line === null,
     canReopen: !input.shared && last !== undefined && !last.picksOnly &&
       (!series.game || past === last || (!review && input.line === null && series.game.actions.length === 0)),
     pinBlocked: review ? null : pinBlocked(series),

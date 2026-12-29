@@ -3,6 +3,7 @@ import { registerHooks } from "node:module";
 import test, { after } from "node:test";
 import { buildDossier } from "../src/dossier.ts";
 import { decodeLink, encodeLink } from "../src/link.ts";
+import { SHOWCASE_SERIES } from "../src/showcase.ts";
 import { score } from "../src/scenario.ts";
 import { restoreSession, SESSION_KEY } from "../src/session.ts";
 import { CHAMPIONS } from "../src/champions.ts";
@@ -174,6 +175,21 @@ async function desk(hash = "", saved: string | null = encodeLink(STARTER_SERIES)
   await import(`../src/main.ts?desk=${instance++}`);
   return host;
 }
+
+test("a move from a pinned line cannot replace a longer live draft, even through the action handler", async () => {
+  const live = applyAction(pinLine(SHOWCASE_SERIES), "Taliyah");
+  const d = await desk("", encodeLink(live, { line: "A" }));
+  const saved = d.raw();
+  d.actions.move(7, "JNG");
+  assert.equal(d.view.current.letter, "A");
+  assert.equal(d.raw(), saved);
+  d.actions.viewLine(null);
+  assert.deepEqual(d.view.current.actions, live.game!.actions);
+  d.actions.move(7, "JNG");
+  const restored = d.saved().series;
+  assert.equal(restored.game!.actions[7].role, "JNG");
+  assert.deepEqual(restored.pinnedLines, live.pinnedLines);
+});
 
 test("neither Undo shortcut nor the action buttons erase the live draft behind an empty pin", async () => {
   const d = await desk();
