@@ -221,8 +221,15 @@ export function Draft({
   );
   const record = lib.featured.replay[g.number - 1];
   const next = record?.actions[g.actions.length];
-  const focus =
-    filtered.find((c) => c.name === (selected || hover || (!q && replaying ? next?.champion : ""))) ?? filtered[0];
+  const pickActive = (
+    list: typeof filtered,
+    chosen: string,
+    hovered: string,
+    query: string,
+    isReplay: boolean,
+    nextChamp?: string,
+  ) => list.find((c) => c.name === (chosen || hovered || (!query && isReplay ? nextChamp : ""))) ?? list[0];
+  const focus = pickActive(filtered, selected, hover, q, replaying, next?.champion);
   const unavailable = q ? locked.filter((a) => hits.some((h) => h.champion.name === a.champion)) : [];
   const last = g.number === s.best;
   const keep = s.keeps.find((k) => k.champion === focus?.name && k.game > g.number && step?.kind === "pick");
@@ -236,9 +243,7 @@ export function Draft({
     alert("");
   }
   function commit() {
-    const active =
-      filtered.find((c) => c.name === (selectedRef.current || hover || (!q && replaying ? next?.champion : ""))) ??
-      filtered[0];
+    const active = pickActive(filtered, selectedRef.current, hover, q, replaying, next?.champion);
     if (!active || !step) return;
     if (
       unavailable.some((a) => hits.some((h) => h.rank === 0 && h.champion.name === a.champion)) &&
@@ -288,62 +293,36 @@ export function Draft({
     show("All");
     advance(game, n);
   }
-  const stateRef = useRef({
+  const state = {
     s,
     g,
     q,
     filtered,
-    step,
     confirm,
-    keep,
-    unavailable,
-    hits,
-    redo,
     replaying,
     record,
     compare,
     swap,
     hover,
-    selected,
     modalOpen,
     undo,
     redoAction,
     commit,
     clear,
-    ask,
     select,
     preview,
-  });
-  stateRef.current = {
-    s,
-    g,
-    q,
-    filtered,
-    step,
-    confirm,
-    keep,
-    unavailable,
-    hits,
-    redo,
-    replaying,
-    record,
-    compare,
-    swap,
-    hover,
-    selected,
-    modalOpen,
-    undo,
-    redoAction,
-    commit,
-    clear,
-    ask,
-    select,
-    preview,
+    pickActive,
   };
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const cur = stateRef.current;
-      if (done(cur.s) || cur.compare || cur.swap || cur.modalOpen) return;
+      if (e.key === "Enter" && e.repeat) {
+        e.preventDefault();
+        return;
+      }
+      if (done(cur.s) || cur.confirm || cur.compare || cur.swap || cur.modalOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "textarea" || tag === "select") return;
@@ -369,17 +348,6 @@ export function Draft({
         return;
       }
 
-      if (cur.confirm) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          cur.ask(false);
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          cur.commit();
-        }
-        return;
-      }
-
       if (e.key === "Escape") {
         e.preventDefault();
         cur.clear();
@@ -397,14 +365,14 @@ export function Draft({
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         if (!cur.filtered.length) return;
         e.preventDefault();
-        const active =
-          cur.filtered.find(
-            (c) =>
-              c.name ===
-              (selectedRef.current ||
-                cur.hover ||
-                (!cur.q && cur.replaying ? cur.record?.actions[cur.g.actions.length]?.champion : "")),
-          ) ?? cur.filtered[0];
+        const active = cur.pickActive(
+          cur.filtered,
+          selectedRef.current,
+          cur.hover,
+          cur.q,
+          cur.replaying,
+          cur.record?.actions[cur.g.actions.length]?.champion,
+        );
         const currentIndex = active ? cur.filtered.findIndex((c) => c.name === active.name) : -1;
         const nextIndex =
           e.key === "ArrowDown"
@@ -416,6 +384,7 @@ export function Draft({
               : Math.max(0, currentIndex - 1);
         const nextName = cur.filtered[nextIndex]?.name;
         if (nextName) {
+          searchRef.current?.focus({ preventScroll: true });
           selectedRef.current = nextName;
           cur.select(nextName);
           cur.preview("");
@@ -426,7 +395,7 @@ export function Draft({
       }
 
       if (e.key === "Enter") {
-        if (target === searchRef.current || (tag !== "button" && tag !== "a")) {
+        if (target === searchRef.current || target === document.body) {
           e.preventDefault();
           cur.commit();
         }
@@ -701,7 +670,7 @@ export function Draft({
             won’t be available for Game {keep.game}.
           </div>
           <div class="row">
-            <button data-op="override" class="primary" onClick={commit}>
+            <button autofocus data-op="override" class="primary" onClick={commit}>
               {seatOf(g, step!.side) === 1 ? "Record pick" : "Use it now"}
             </button>
             <button onClick={() => ask(false)}>Choose another</button>

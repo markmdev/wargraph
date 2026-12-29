@@ -509,7 +509,7 @@ function Workspace({ lib }: { lib: Library }) {
             plan={() => nav("Plan")}
             data={data}
             lib={lib}
-            modalOpen={Boolean(share || spaces)}
+            modalOpen={Boolean(share || spaces || busy)}
             replaying={mode === "replay"}
             showResult={() => {
               const result = structuredClone(s);
