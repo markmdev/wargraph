@@ -1,6 +1,6 @@
 # How AI built WARGRAPH
 
-WARGRAPH is a Fearless Draft series planner for League of Legends coaches. The original offline experiment used pre-registered checks and a separate human review of Junie’s work.
+WARGRAPH is a Fearless Draft series planner for League of Legends coaches. The offline experiment used pre-registered checks, and Claude Code independently reviewed Junie’s changes.
 
 This page separates two things:
 
@@ -46,9 +46,11 @@ The run took 13 minutes (19:25–19:37 UTC). Full terminal output: [`docs/jetbra
 
 Junie's work is commit **`3363f7b`**, committed exactly as Junie left the tree (`git show 3363f7b`).
 
-### What human review caught
+### What independent review caught
 
-Every line of Junie's diff was read, and its claims were rerun. Each gap below got a failing test before the fix. All three new tests fail on Junie's commit and pass on the review commit, **`9fbb1cc`**.
+Claude Code reran the checks on Junie’s untouched commit (`3363f7b`) and found four gaps. It wrote three new tests and strengthened the ban-reset test before making the fixes. All three new tests failed on Junie’s commit and passed on [`9fbb1cc`](https://github.com/markmdev/wargraph/commit/9fbb1cc70e6e49b5e36fdc672105797da1a92509).
+
+The original commit subject for `9fbb1cc` incorrectly says “Human review” and remains unchanged in Git history.
 
 | Gap in Junie's version | Why it matters | Fix |
 | --- | --- | --- |
@@ -109,7 +111,7 @@ junie --project <repo> --skip-update-check --share-anonymous-statistics=false \
 
 ### What review caught
 
-A cross-family review reproduced five keyboard edge-case bugs in Chromium against `747c31b` plus missing Redo regression assertions. All five were captured in a failing-first browser regression test on `747c31b` and fixed in the review commit on PR #7:
+A cross-family review reproduced five keyboard bugs in Chromium on `747c31b` and found gaps in Redo test coverage. A browser regression test caught all five bugs on `747c31b` before [`420462c`](https://github.com/markmdev/wargraph/commit/420462c11f6337251f5d74375bbb5284821932ac) fixed them in [PR #7](https://github.com/markmdev/wargraph/pull/7).
 
 | Gap in Junie’s commit (`747c31b`) | Why it matters | Fix |
 | --- | --- | --- |
