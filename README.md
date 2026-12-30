@@ -6,7 +6,7 @@
 
 [Website](https://wargraph.markmorgan-dev.workers.dev/) · [JetBrains case study](AI_SHOWCASE.md) · [Run this revision locally](#run-it)
 
-The screenshots and walkthrough below use this branch. The hosted version changes separately at release.
+The screenshots and walkthrough below match the live site.
 
 ## Try it in a minute
 
@@ -64,7 +64,7 @@ The [event rules](https://cloud9.devpost.com/rules) weight these five criteria e
 
 | Criterion | Evidence |
 |---|---|
-| Technological Implementation | Two JetBrains Junie CLI sessions ([case study](AI_SHOWCASE.md)): offline sparring carry (2 Dec) and live `/draft` keyboard drafting & Redo (29 Dec), each followed by independent red→green review fixes. [IDE run configurations](.idea/runConfigurations) cover the web app, Worker and engine tests. |
+| Technological Implementation | Two JetBrains Junie CLI sessions ([case study](AI_SHOWCASE.md)): offline sparring carry (2 Dec) and live `/draft` keyboard drafting & Redo (29 Dec), each followed by review fixes and regression tests. [IDE run configurations](.idea/runConfigurations) cover the web app, Worker and engine tests. |
 | Design | Follow a coach from the [phone setup](docs/screens/draft-390.png) through a [deciding game](docs/screens/replay-390.png), comparison and one-page brief. |
 | Potential Impact | A coach has to prepare for longer series before knowing how far they’ll go. In the snapshot, 16 of 33 best-of-fives reached Game 4 and 26 of 68 best-of-threes reached Game 3. The build groups whole matches and reports both counts. |
 | Quality of the Idea | A single shared list of unavailable champions misses which team and which roles lose the most. The planner makes that trade visible before a pick and preserves later-game intentions. |
@@ -72,10 +72,10 @@ The [event rules](https://cloud9.devpost.com/rules) weight these five criteria e
 
 ### Built with JetBrains
 
-Two headless **JetBrains Junie CLI (`26.9.7`)** sessions contributed production features, each committed untouched and followed by an independent red→green review commit:
+Two headless **JetBrains Junie CLI (`26.9.7`)** sessions contributed production features, each committed untouched and followed by a review commit:
 
-1. **2 December 2026 — Offline sparring carry (`wargraph local`):** Junie implemented **Carry into the next game** and standalone brief export in a 13-minute session (`3363f7b`). Claude Code independently reviewed the change and fixed four gaps in replay legality, the final game, request handling and the ban-reset test ([`9fbb1cc`](https://github.com/markmdev/wargraph/commit/9fbb1cc70e6e49b5e36fdc672105797da1a92509)).
-2. **29 December 2026 — Live `/draft` keyboard drafting & Redo:** Junie implemented `/`, arrow navigation, `Enter`/`Escape`, `Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`/`Ctrl+Y` and per-game Redo directly in the live Preact planner (`747c31b`, including a `--resume` pass after the pre-commit hook flagged `document.querySelector`). Cross-family review reproduced five keyboard edge-case bugs in Chromium (publish race, modal `Enter` on Cancel/Close, held `Enter`, stale button focus, `<summary>` `Enter`). A browser regression test caught all five before [`420462c`](https://github.com/markmdev/wargraph/commit/420462c11f6337251f5d74375bbb5284821932ac) fixed them in [PR #7](https://github.com/markmdev/wargraph/pull/7).
+1. **2 December 2026 — Offline sparring carry (`wargraph local`):** Junie implemented **Carry into the next game** and standalone brief export in a 13-minute session (`3363f7b`). Claude Code ran the session, then reviewed Junie’s changes and fixed four gaps in replay legality, the final game, request handling and the ban-reset test ([`9fbb1cc`](https://github.com/markmdev/wargraph/commit/9fbb1cc70e6e49b5e36fdc672105797da1a92509)).
+2. **29 December 2026 — Live `/draft` keyboard drafting & Redo:** Junie implemented `/`, arrow navigation, `Enter`/`Escape`, `Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`/`Ctrl+Y` and per-game Redo directly in the live Preact planner (`747c31b`, including a `--resume` pass after the pre-commit hook flagged `document.querySelector`). A cross-family review reproduced five keyboard bugs in Chromium. In [PR #7](https://github.com/markmdev/wargraph/pull/7), Gemini fixed all five and added a browser regression test covering them ([`420462c`](https://github.com/markmdev/wargraph/commit/420462c11f6337251f5d74375bbb5284821932ac)).
 
 After the Junie session, the planner moved from Preact to React 19, Tailwind v4 and shadcn/ui.
 
@@ -83,7 +83,7 @@ After the Junie session, the planner moved from Preact to React 19, Tailwind v4 
 
 ### How AI helped
 
-The first concept, WARBOOK, depended on round-level event data that failed the project’s initial feasibility checks. We dropped it. During WARGRAPH’s offline work, real input exposed three assumptions that generated fixtures had missed. A filter discarded full-state snapshots, a session transition overwrote the previous state, and later draft events could arrive before game start. Each failure informed a regression fixture. The [case study](AI_SHOWCASE.md) separates earlier Claude Code work, the Junie session and the later Codex rebuild.
+The first concept, WARBOOK, depended on round-level event data that failed the project’s initial feasibility checks. We dropped it. During WARGRAPH’s offline work, real input exposed three assumptions that generated fixtures had missed. A filter discarded full-state snapshots, a session transition overwrote the previous state, and later draft events could arrive before game start. Each failure informed a regression fixture. The [case study](AI_SHOWCASE.md) distinguishes Junie’s two sessions from work by Claude Code, Codex and Gemini.
 
 ### Offline GRID experiment
 

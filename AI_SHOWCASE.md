@@ -1,11 +1,11 @@
 # How AI built WARGRAPH
 
-WARGRAPH is a Fearless Draft series planner for League of Legends coaches. The offline experiment used pre-registered checks, and Claude Code independently reviewed Junie’s changes.
+WARGRAPH is a Fearless Draft series planner for League of Legends coaches. The offline experiment used pre-registered checks. Claude Code ran the 2 December Junie session, then reviewed Junie’s changes.
 
 This page separates two things:
 
 1. **Two JetBrains Junie CLI (`26.9.7`) sessions** — one on 2 December 2026 in the offline Python sparring board, and one on 29 December 2026 in the live Preact `/draft` web planner — with their prompts, transcripts, diffs, reviews and tests in the repo. These are the only WARGRAPH code commits a JetBrains AI tool wrote.
-2. **The rest of the codebase**, built by earlier Claude Code agents and a later Codex product rebuild. It is listed here so JetBrains AI contributions stay clearly separated.
+2. **The rest of the codebase**, built by Claude Code, Codex and Gemini agents.
 
 ## 1. Junie adds "Carry into the next game" to the local sparring board
 
@@ -46,11 +46,11 @@ The run took 13 minutes (19:25–19:37 UTC). Full terminal output: [`docs/jetbra
 
 Junie's work is commit **`3363f7b`**, committed exactly as Junie left the tree (`git show 3363f7b`).
 
-### What independent review caught
+### What review caught
 
 Claude Code reran the checks on Junie’s untouched commit (`3363f7b`) and found four gaps. It wrote three new tests and strengthened the ban-reset test before making the fixes. All three new tests failed on Junie’s commit and passed on [`9fbb1cc`](https://github.com/markmdev/wargraph/commit/9fbb1cc70e6e49b5e36fdc672105797da1a92509).
 
-The original commit subject for `9fbb1cc` incorrectly says “Human review” and remains unchanged in Git history.
+Commit messages from 2 December call this a human review. That is incorrect, and Git history is unchanged.
 
 | Gap in Junie's version | Why it matters | Fix |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ junie --project <repo> --skip-update-check --share-anonymous-statistics=false \
 
 ### What review caught
 
-A cross-family review reproduced five keyboard bugs in Chromium on `747c31b` and found gaps in Redo test coverage. A browser regression test caught all five bugs on `747c31b` before [`420462c`](https://github.com/markmdev/wargraph/commit/420462c11f6337251f5d74375bbb5284821932ac) fixed them in [PR #7](https://github.com/markmdev/wargraph/pull/7).
+A cross-family review reproduced five keyboard bugs in Chromium on `747c31b` and found gaps in Redo test coverage. In [PR #7](https://github.com/markmdev/wargraph/pull/7), Gemini fixed all five bugs and added a browser regression test covering them ([`420462c`](https://github.com/markmdev/wargraph/commit/420462c11f6337251f5d74375bbb5284821932ac)).
 
 | Gap in Junie’s commit (`747c31b`) | Why it matters | Fix |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ A cross-family review reproduced five keyboard bugs in Chromium on `747c31b` and
 
 After this Junie session, the planner moved from Preact to React 19, Tailwind v4 and shadcn/ui. The table above describes the original Preact fixes.
 
-## 3. Project history outside Junie (Claude Code and Codex)
+## 3. Project history outside Junie
 
 ### Pivot: WARBOOK → WARGRAPH
 
